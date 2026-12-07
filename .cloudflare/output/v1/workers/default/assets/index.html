@@ -10,9 +10,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=37">
-  <link rel="stylesheet" href="css/layout.css?v=37">
-  <link rel="stylesheet" href="css/components.css?v=37">
+  <link rel="stylesheet" href="css/variables.css?v=38">
+  <link rel="stylesheet" href="css/layout.css?v=38">
+  <link rel="stylesheet" href="css/components.css?v=38">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -157,6 +157,9 @@
         <path d="m10 13-2 2 2 2" />
         <path d="m14 17 2-2-2-2" />
       </symbol>
+      <symbol id="icon-moon" viewBox="0 0 24 24">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+      </symbol>
     </defs>
   </svg>
 
@@ -201,6 +204,18 @@
           <span>Exportar datos</span>
         </button>
       </nav>
+    </div>
+
+    <div class="sidebar-bottom">
+      <button type="button" class="theme-toggle" id="btnThemeToggle" role="switch" aria-checked="false" aria-label="Activar modo oscuro">
+        <span class="theme-toggle-label">
+          <svg class="icon" aria-hidden="true"><use href="#icon-moon"></use></svg>
+          <span>Modo oscuro</span>
+        </span>
+        <span class="theme-switch" aria-hidden="true">
+          <span class="theme-switch-thumb"></span>
+        </span>
+      </button>
     </div>
   </aside>
   <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
@@ -639,6 +654,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=37"></script>
+  <script type="module" src="js/main.js?v=38"></script>
 </body>
 </html>

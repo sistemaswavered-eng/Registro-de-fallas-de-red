@@ -1,4 +1,4 @@
-export const APP_VERSION = '38';
+export const APP_VERSION = '39';
 export const STORAGE_KEY = 'nocMovil';
 export const SPREADSHEET_ID = '1f_zPCUsVnhWqFLcwa5TuRD8m9gb0TrgjUkr-2m1xu1s';
 

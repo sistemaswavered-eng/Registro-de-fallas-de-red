@@ -87,7 +87,7 @@ async function handleSaveSheet(onSaved) {
     closeSheet();
 
     showToast(`${payload.id} sincronizado`, 'check-circle');
-    onSaved();
+    onSaved({ ...normalized, corr: store.editCorr });
   } finally {
     isSaving = false;
     if (btn) btn.disabled = false;

@@ -18,6 +18,7 @@ import {
   initRegisterView,
 } from './ui/registerView.js';
 import { initSheetModal, openSheet } from './ui/sheetModal.js';
+import { initTheme } from './ui/theme.js';
 import {
   initTicketView,
   openTicketFor,
@@ -149,6 +150,7 @@ function initNavigation() {
 }
 
 function bootstrap() {
+  initTheme();
   updateTopbarDate();
   initNavigation();
   initMultiselect();

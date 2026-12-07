@@ -181,13 +181,16 @@ function bootstrap() {
   initExportView();
 
   initSheetModal({
-    onSaved: () => {
+    onSaved: (savedRecord) => {
       renderLiveList();
       renderAutoInbox();
       renderTicketTable();
       populateOlts(store.rows);
       updateExportSummary();
       sync(true);
+      if (savedRecord) {
+        showDirectTicket(formatTicketText(savedRecord), savedRecord);
+      }
     },
   });
 

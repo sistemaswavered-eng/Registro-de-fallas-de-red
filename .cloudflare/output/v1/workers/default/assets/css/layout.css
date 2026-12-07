@@ -184,6 +184,75 @@ body {
   flex-direction: column;
   gap: 12px;
   margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(163, 186, 210, 0.16);
+}
+
+.theme-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(163, 186, 210, 0.18);
+  background: rgba(163, 186, 210, 0.08);
+  color: var(--text-on-dark);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.theme-toggle:hover {
+  background: rgba(163, 186, 210, 0.18);
+  border-color: rgba(163, 186, 210, 0.36);
+  color: #ffffff;
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.theme-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.theme-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(163, 186, 210, 0.28);
+  border: 1px solid rgba(163, 186, 210, 0.35);
+  flex: 0 0 auto;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.theme-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.18s ease;
+}
+
+.theme-toggle[aria-checked='true'] .theme-switch {
+  background: #3b82f6;
+  border-color: #60a5fa;
+}
+
+.theme-toggle[aria-checked='true'] .theme-switch-thumb {
+  transform: translateX(16px);
 }
 
 .sidebar-footer {
@@ -202,7 +271,7 @@ body {
 }
 
 .topbar {
-  background: #ffffff;
+  background: var(--bg-topbar);
   border-bottom: 1px solid var(--border-subtle);
   padding: 14px 32px;
   display: flex;
@@ -324,7 +393,7 @@ body {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(17, 34, 54, 0.48);
+    background: var(--backdrop-overlay);
     z-index: 45;
   }
 
@@ -336,16 +405,16 @@ body {
     height: 38px;
     border-radius: 10px;
     border: 1px solid var(--border-subtle);
-    background: #ffffff;
-    color: var(--color-navy);
+    background: var(--bg-card);
+    color: var(--text-primary);
     cursor: pointer;
     flex: 0 0 auto;
     transition: background-color 0.18s ease, border-color 0.18s ease;
   }
 
   .menu-toggle:hover {
-    background: var(--color-surface-hover);
-    border-color: var(--color-slate);
+    background: var(--bg-card-hover);
+    border-color: var(--border-strong);
   }
 
   .topbar {
