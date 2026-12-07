@@ -1,5 +1,9 @@
 import { formatTicketText } from '../domain/formatters.js';
-import { calculateDuration, getNextCorrelativo } from '../domain/records.js';
+import {
+  calculateDuration,
+  getNextCorrelativo,
+  validateRequiredEventFields,
+} from '../domain/records.js';
 import { resolveNewEventId, sendEventPayload } from '../services/api.js';
 import {
   addLocalRecord,
@@ -49,29 +53,92 @@ export function handleEstadoChange() {
   }
 }
 
+const REQUIRED_FIELD_TARGETS = {
+  estado: 'estado',
+  fecha: 'fecha',
+  hora: 'hora',
+  tipoFalla: 'cat',
+  olt: 'msTrigger',
+  observacion: 'obs',
+};
+
+function clearFieldInvalidState(el) {
+  if (!el) return;
+  el.classList.remove('field-invalid');
+  el.removeAttribute('aria-invalid');
+}
+
+function clearFieldErrors() {
+  Object.values(REQUIRED_FIELD_TARGETS).forEach((id) => {
+    clearFieldInvalidState($(id));
+  });
+}
+
+function markInvalidFields(missing) {
+  let firstEl = null;
+  missing.forEach(({ field }) => {
+    const el = $(REQUIRED_FIELD_TARGETS[field]);
+    if (!el) return;
+    el.classList.add('field-invalid');
+    el.setAttribute('aria-invalid', 'true');
+    if (!firstEl) firstEl = el;
+  });
+
+  if (firstEl) {
+    if (typeof firstEl.scrollIntoView === 'function') {
+      firstEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    if (typeof firstEl.focus === 'function') {
+      firstEl.focus();
+    }
+  }
+}
+
 let isSubmitting = false;
 
 async function handleRegister(onEventRegistered) {
   if (isSubmitting) return;
 
   const est = $('estado').value;
-  if (!est) {
-    showToast('Selecciona el estado del evento', 'alert-triangle');
+  const olt = getSelectedOlts();
+  const rawId = $('idEvento').value.trim();
+
+  if (est && est !== 'INICIO' && rawId) {
+    const parts = rawId.split('-');
+    if (parts.length === 3) {
+      const base = getConsolidated().find((x) => x.corr === parts[2]);
+      if (base) {
+        if (!$('fecha').value) $('fecha').value = base.fecha;
+        if (!$('hora').value) $('hora').value = base.hora;
+        if (!$('cat').value) $('cat').value = base.tipoFalla;
+      }
+    }
+  }
+
+  const validation = validateRequiredEventFields({
+    estado: est,
+    fecha: $('fecha').value,
+    hora: $('hora').value,
+    tipoFalla: $('cat').value,
+    olt,
+    observacion: $('obs').value,
+  });
+
+  if (!validation.valid) {
+    clearFieldErrors();
+    markInvalidFields(validation.missing);
+    showToast(validation.message, 'alert-triangle');
     return;
   }
 
-  const olt = getSelectedOlts();
-  if (!olt || !$('obs').value.trim()) {
-    showToast('Selecciona HUB/OLT y escribe la observación', 'alert-triangle');
-    return;
-  }
+  clearFieldErrors();
 
   const btn = $('btnRegistrar');
   isSubmitting = true;
   if (btn) btn.disabled = true;
 
   try {
-    let id = $('idEvento').value.trim();
+    let id = rawId;
     let corr;
 
     if (est === 'INICIO' || !id) {
@@ -155,6 +222,23 @@ export function initRegisterView({ onEventRegistered, onConfigSaved }) {
   $('horaAcc').addEventListener('change', updateDurationField);
   $('fecha').addEventListener('change', updateDurationField);
   $('hora').addEventListener('change', updateDurationField);
+
+  ['estado', 'fecha', 'hora', 'cat', 'obs'].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    const eventName = el.tagName === 'SELECT' || el.type === 'date' || el.type === 'time' ? 'change' : 'input';
+    el.addEventListener(eventName, () => {
+      if (String(el.value ?? '').trim() !== '') {
+        clearFieldInvalidState(el);
+      }
+    });
+  });
+
+  $('msOpts')?.addEventListener('change', () => {
+    if (getSelectedOlts()) {
+      clearFieldInvalidState($('msTrigger'));
+    }
+  });
 
   $('btnRegistrar').addEventListener('click', () => handleRegister(onEventRegistered));
   $('btnGuardarCfg').addEventListener('click', () => {

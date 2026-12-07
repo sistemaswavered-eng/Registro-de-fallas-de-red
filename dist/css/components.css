@@ -666,6 +666,11 @@ textarea:focus {
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
+.field-invalid {
+  border-color: var(--status-danger);
+  box-shadow: 0 0 0 3px var(--status-danger-bg);
+}
+
 textarea {
   min-height: 90px;
   resize: vertical;

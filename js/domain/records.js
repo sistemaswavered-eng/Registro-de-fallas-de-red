@@ -365,3 +365,34 @@ export function getCierreCandidateEvents({
     return (parseInt(b.corr, 10) || 0) - (parseInt(a.corr, 10) || 0);
   });
 }
+
+const REQUIRED_EVENT_FIELDS = [
+  { field: 'estado', label: 'Estado del evento' },
+  { field: 'fecha', label: 'Fecha de inicio' },
+  { field: 'hora', label: 'Hora de inicio' },
+  { field: 'tipoFalla', label: 'Tipo de falla' },
+  { field: 'olt', label: 'HUB / OLT' },
+  { field: 'observacion', label: 'Observación' },
+];
+
+/**
+ * Validates that all required fields for registering an event are non-empty.
+ */
+export function validateRequiredEventFields(fields = {}) {
+  const missing = REQUIRED_EVENT_FIELDS.filter(
+    ({ field }) => String(fields[field] ?? '').trim() === ''
+  );
+
+  let message = '';
+  if (missing.length === 1) {
+    message = `Falta completar: ${missing[0].label}`;
+  } else if (missing.length > 1) {
+    message = `Completa los campos obligatorios: ${missing.map((m) => m.label).join(', ')}`;
+  }
+
+  return {
+    valid: missing.length === 0,
+    missing,
+    message,
+  };
+}

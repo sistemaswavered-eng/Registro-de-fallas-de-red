@@ -17,6 +17,7 @@ import {
   prepareTicketEvents,
   getCierreCandidateEvents,
   normalizeTimeString,
+  validateRequiredEventFields,
 } from '../js/domain/records.js';
 
 describe('records domain logic', () => {
@@ -451,6 +452,48 @@ describe('records domain logic', () => {
     assert.equal(
       calculateElapsedSinceStart('2026-12-07', '9:00', new Date('2026-12-07T11:15:00')),
       '2 h 15 min'
+    );
+  });
+
+  it('validates required event fields and allows optional fields to be omitted', () => {
+    const validResult = validateRequiredEventFields({
+      estado: 'INICIO',
+      fecha: '2026-12-07',
+      hora: '15:30',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-BLUESKY',
+      observacion: 'Caída de enlace principal',
+    });
+    assert.deepEqual(validResult, { valid: true, missing: [], message: '' });
+
+    const singleMissing = validateRequiredEventFields({
+      estado: 'INICIO',
+      fecha: '2026-12-07',
+      hora: '15:30',
+      tipoFalla: '',
+      olt: 'HUB-BLUESKY',
+      observacion: 'Detalle',
+    });
+    assert.equal(singleMissing.valid, false);
+    assert.deepEqual(singleMissing.missing, [{ field: 'tipoFalla', label: 'Tipo de falla' }]);
+    assert.equal(singleMissing.message, 'Falta completar: Tipo de falla');
+
+    const allMissing = validateRequiredEventFields({
+      estado: '',
+      fecha: '   ',
+      hora: '',
+      tipoFalla: '',
+      olt: '',
+      observacion: '  \n ',
+    });
+    assert.equal(allMissing.valid, false);
+    assert.deepEqual(
+      allMissing.missing.map((m) => m.field),
+      ['estado', 'fecha', 'hora', 'tipoFalla', 'olt', 'observacion']
+    );
+    assert.equal(
+      allMissing.message,
+      'Completa los campos obligatorios: Estado del evento, Fecha de inicio, Hora de inicio, Tipo de falla, HUB / OLT, Observación'
     );
   });
 });
