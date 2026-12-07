@@ -18,12 +18,14 @@ import {
   loadFeedUrl,
   loadInbox,
   loadRows,
+  migrateDatabaseStorage,
   saveAtomicUrl,
   saveFeedUrl,
   saveInbox,
   saveRows,
 } from '../services/storage.js';
 
+migrateDatabaseStorage();
 const initialRows = loadRows().map(normalizeRecord);
 const vistos = new Set(initialRows.map(recordKey));
 
@@ -120,7 +122,16 @@ export function setFilter(estado) {
 }
 
 export function setConfig(feedUrl, atomicUrl) {
-  store.feedUrl = (feedUrl || '').trim() || DEFAULT_FEED;
+  const nextFeedUrl = (feedUrl || '').trim() || DEFAULT_FEED;
+  if (nextFeedUrl !== store.feedUrl) {
+    store.rows = [];
+    store.vistos = new Set();
+    store.propios = new Set();
+    store.primera = true;
+    store.lastSig = buildSignature([]);
+    saveRows([]);
+  }
+  store.feedUrl = nextFeedUrl;
   store.atomicUrl = (atomicUrl || '').trim();
   saveFeedUrl(store.feedUrl);
   saveAtomicUrl(store.atomicUrl);

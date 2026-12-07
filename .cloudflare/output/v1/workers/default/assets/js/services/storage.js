@@ -1,4 +1,9 @@
-import { DEFAULT_FEED, STORAGE_KEY } from '../config.js';
+import {
+  DEFAULT_FEED,
+  LEGACY_DEFAULT_FEEDS,
+  SPREADSHEET_ID,
+  STORAGE_KEY,
+} from '../config.js';
 
 const KEYS = {
   feed: `${STORAGE_KEY}_feed`,
@@ -6,7 +11,29 @@ const KEYS = {
   rows: `${STORAGE_KEY}_rows`,
   inbox: `${STORAGE_KEY}_bandeja`,
   collapsed: `${STORAGE_KEY}_col`,
+  dbId: `${STORAGE_KEY}_db_id`,
 };
+
+/**
+ * Migrates cached feed URL and clears stale rows once when switching to a new default Spreadsheet.
+ */
+export function migrateDatabaseStorage(storage = globalThis.localStorage) {
+  try {
+    if (!storage) return false;
+    if (storage.getItem(KEYS.dbId) === SPREADSHEET_ID) {
+      return false;
+    }
+    const currentFeed = storage.getItem(KEYS.feed) || '';
+    if (!currentFeed || LEGACY_DEFAULT_FEEDS.includes(currentFeed)) {
+      storage.setItem(KEYS.feed, DEFAULT_FEED);
+      storage.setItem(KEYS.rows, '[]');
+    }
+    storage.setItem(KEYS.dbId, SPREADSHEET_ID);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function readString(key, fallback = '') {
   try {

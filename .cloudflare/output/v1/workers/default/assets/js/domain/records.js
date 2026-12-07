@@ -6,6 +6,20 @@ export function recordKey(record) {
 }
 
 /**
+ * Normalizes a H:MM, HH:MM, or H:MM:SS string into zero-padded HH:MM.
+ */
+export function normalizeTimeString(value) {
+  if (value === null || value === undefined) return '';
+  const str = String(value).trim();
+  if (!str) return '';
+  const match = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (match) {
+    return `${match[1].padStart(2, '0')}:${match[2]}`;
+  }
+  return str;
+}
+
+/**
  * Normalizes a raw record object from the API or local form into a predictable shape.
  */
 export function normalizeRecord(raw = {}) {
@@ -14,8 +28,8 @@ export function normalizeRecord(raw = {}) {
     estado: raw.estado || '',
     analista: raw.analista || '',
     fecha: raw.fecha || '',
-    hora: raw.hora || '',
-    horaAccion: raw.horaAccion || '',
+    hora: normalizeTimeString(raw.hora),
+    horaAccion: normalizeTimeString(raw.horaAccion),
     tipoFalla: raw.tipoFalla || '',
     olt: raw.olt || '',
     origen: raw.origen || '',
@@ -115,12 +129,14 @@ export function getStatusClass(estado) {
  * Calculates human-readable duration between start time and action time (supports midnight rollover).
  */
 export function calculateDuration(fecha, horaInicio, horaAccion) {
-  if (!fecha || !horaInicio || !horaAccion) {
+  const start = normalizeTimeString(horaInicio);
+  const end = normalizeTimeString(horaAccion);
+  if (!fecha || !start || !end) {
     return '';
   }
   let diffMs =
-    new Date(`${fecha}T${horaAccion}:00`) -
-    new Date(`${fecha}T${horaInicio}:00`);
+    new Date(`${fecha}T${end}:00`) -
+    new Date(`${fecha}T${start}:00`);
   if (Number.isNaN(diffMs)) {
     return '';
   }
@@ -139,7 +155,7 @@ export function calculateDuration(fecha, horaInicio, horaAccion) {
 export function calculateElapsedSinceStart(fecha, hora, nowDate = new Date()) {
   const fallbackDate = nowDate.toISOString().slice(0, 10);
   const dateStr = fecha || fallbackDate;
-  const timeStr = hora || '00:00';
+  const timeStr = normalizeTimeString(hora) || '00:00';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{2}:\d{2}(:\d{2})?$/.test(timeStr)) {
     return '0 min';
   }

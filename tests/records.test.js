@@ -16,6 +16,7 @@ import {
   filterTicketEvents,
   prepareTicketEvents,
   getCierreCandidateEvents,
+  normalizeTimeString,
 } from '../js/domain/records.js';
 
 describe('records domain logic', () => {
@@ -426,6 +427,30 @@ describe('records domain logic', () => {
     assert.deepEqual(
       fallbackCandidates.map((ev) => ev.corr),
       ['0000009']
+    );
+  });
+
+  it('normalizes single-digit and seconds-suffixed H:MM times to HH:MM', () => {
+    assert.equal(normalizeTimeString('9:53'), '09:53');
+    assert.equal(normalizeTimeString('8:00:00'), '08:00');
+    assert.equal(normalizeTimeString('14:22'), '14:22');
+    assert.equal(normalizeTimeString(''), '');
+
+    const rec = normalizeRecord({
+      id: 'EV-I-0000001',
+      hora: '9:19',
+      horaAccion: '8:05',
+    });
+    assert.equal(rec.hora, '09:19');
+    assert.equal(rec.horaAccion, '08:05');
+
+    assert.equal(
+      calculateDuration('2026-12-07', '9:00', '10:30'),
+      '1 hora(s) 30 minuto(s)'
+    );
+    assert.equal(
+      calculateElapsedSinceStart('2026-12-07', '9:00', new Date('2026-12-07T11:15:00')),
+      '2 h 15 min'
     );
   });
 });
