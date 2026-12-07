@@ -89,6 +89,10 @@ export function formatTicketText(record) {
   return `${header}${body}\n\n${closing}`.trim();
 }
 
+function formatCierreEventItem(r) {
+  return `*${r.tipoFalla} en ${r.olt}*\n🔹 ID EVENTO: ${r.id}\n🔹 Ticket: ${r.ticket || '—'}\n🔹 Usuarios: ${r.usuarios || 0}\n🔹 Estatus: ${r.estado}\n🔹 T. Afectación: ${r.tiempoAfectacion || '—'}`;
+}
+
 /**
  * Formats the end-of-shift ("Cierre de jornada") report text.
  */
@@ -101,22 +105,23 @@ export function formatCierreReport({
   adicional,
   eventos,
 }) {
-  const pending = (eventos || []).filter((r) => r.estado !== 'FINALIZACION');
+  const allEvents = eventos || [];
+  const active = allEvents.filter((r) => r.estado !== 'FINALIZACION');
+  const finalized = allEvents.filter((r) => r.estado === 'FINALIZACION');
 
   let text = `*REPORTE DE CIERRE DE JORNADA*\n*Turno:* ${turno}\n*Fecha:* ${fecha}\n*Hora:* ${hora}\n\n`;
   text += `*PROVEEDOR DE SERVICIOS (ENLACE)*\n${(proveedor || '').trim() || 'Sin novedades.'}\n\n`;
   text += `*AVERÍAS Y/O FALLAS DE RED - ANTENAS*\n${(antenas || '').trim() || 'Sin novedades.'}\n\n`;
 
-  const eventsBlock = pending.length
-    ? pending
-        .map(
-          (r) =>
-            `*${r.tipoFalla} en ${r.olt}*\n🔹 ID EVENTO: ${r.id}\n🔹 Ticket: ${r.ticket || '—'}\n🔹 Usuarios: ${r.usuarios || 0}\n🔹 Estatus: ${r.estado}\n🔹 T. Afectación: ${r.tiempoAfectacion || '—'}`
-        )
-        .join('\n\n')
+  const activeBlock = active.length
+    ? active.map(formatCierreEventItem).join('\n\n')
     : 'Sin eventos activos pendientes por finalizar.';
 
-  text += `*EVENTOS ACTIVOS / PENDIENTES POR FINALIZAR:*\n${eventsBlock}`;
+  text += `*EVENTOS ACTIVOS / PENDIENTES POR FINALIZAR:*\n${activeBlock}`;
+
+  if (finalized.length) {
+    text += `\n\n*EVENTOS FINALIZADOS DEL DÍA:*\n${finalized.map(formatCierreEventItem).join('\n\n')}`;
+  }
 
   if ((adicional || '').trim()) {
     text += `\n\n*Adicional:* ${adicional.trim()}`;

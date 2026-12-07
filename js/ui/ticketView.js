@@ -1,47 +1,145 @@
-import { escapeHtml, formatTicketText } from '../domain/formatters.js';
+import { escapeHtml, formatFriendlyDate, formatTicketText } from '../domain/formatters.js';
+import { computeEventStats, getStatusClass, prepareTicketEvents } from '../domain/records.js';
 import { getConsolidated, store } from '../state/store.js';
 import { $, copyText, openMailto } from './dom.js';
 import { renderIcon } from './icons.js';
 
-export function renderTicketPreview() {
-  const corr = $('mSel').value;
-  const record = getConsolidated().find((x) => x.corr === corr);
-  $('mPrev').textContent = record
-    ? formatTicketText(record)
-    : 'Selecciona un evento para ver el ticket listo para WhatsApp.';
+const TICKET_PAGE_STEP = 8;
+let ticketStatus = '';
+let ticketPeriod = '';
+let ticketLimit = TICKET_PAGE_STEP;
+
+function getFriendlyStatusLabel(estado) {
+  if (estado === 'INICIO') return 'Iniciado';
+  if (estado === 'ACTUALIZACION') return 'Actualizado';
+  if (estado === 'MONITOREO') return 'Monitoreo';
+  if (estado === 'FINALIZACION') return 'Finalizado';
+  return estado || '—';
 }
 
-export function showDirectTicket(text) {
-  $('mSel').value = '';
+function updateTicketCounts(stats) {
+  const map = {
+    '': stats.total,
+    ACTIVOS: stats.active,
+    INICIO: stats.inicio,
+    ACTUALIZACION: stats.actualizacion,
+    MONITOREO: stats.monitoreo,
+    FINALIZACION: stats.finalizacion,
+  };
+  document.querySelectorAll('#tChips [data-tcount]').forEach((el) => {
+    const key = el.dataset.tcount ?? '';
+    el.textContent = String(map[key] ?? 0);
+  });
+}
+
+function syncTicketTabs() {
+  document.querySelectorAll('#tChips .filter-btn').forEach((btn) => {
+    btn.classList.toggle('active', (btn.dataset.ts || '') === ticketStatus);
+  });
+}
+
+export function closeTicketModal() {
+  $('ticketModal').classList.remove('show');
+}
+
+export function openTicketModal({ title, subtitle, text }) {
+  $('tmTitle').textContent = title;
+  $('tmBase').textContent = subtitle || '';
   $('mPrev').textContent = text;
+  $('ticketModal').classList.add('show');
+}
+
+export function showDirectTicket(text, record = null) {
+  store.selCorr = record?.corr || null;
+  renderTicketTable();
+  openTicketModal({
+    title: record ? `Ticket · ${record.id}` : 'Ticket generado',
+    subtitle: record
+      ? `${record.tipoFalla} en ${record.olt} · ${getFriendlyStatusLabel(record.estado)}`
+      : 'Listo para copiar o enviar',
+    text,
+  });
 }
 
 export function openTicketFor(corr) {
   const record = getConsolidated().find((x) => x.corr === corr);
   if (!record) return false;
   store.selCorr = corr;
-  $('mSel').value = corr;
-  renderTicketPreview();
+  renderTicketTable();
+  openTicketModal({
+    title: `Ticket · ${record.id}`,
+    subtitle: `${record.tipoFalla} en ${record.olt} · ${getFriendlyStatusLabel(record.estado)}`,
+    text: formatTicketText(record),
+  });
   return true;
 }
 
-export function populateTicketSelect() {
-  const select = $('mSel');
-  const previous = select.value;
-  const ordered = getConsolidated().sort(
-    (a, b) => (parseInt(b.corr, 10) || 0) - (parseInt(a.corr, 10) || 0)
-  );
+export function renderTicketTable() {
+  const all = getConsolidated();
+  updateTicketCounts(computeEventStats(all));
 
-  select.innerHTML =
-    '<option value="">— Elegir evento —</option>' +
-    ordered
-      .map(
-        (r) =>
-          `<option value="${escapeHtml(r.corr)}">${escapeHtml(r.id)} · ${escapeHtml(r.tipoFalla)}</option>`
-      )
-      .join('');
+  const query = $('mSearch') ? $('mSearch').value : '';
+  const filtered = prepareTicketEvents(all, {
+    query,
+    status: ticketStatus,
+    period: ticketPeriod,
+  });
 
-  select.value = previous;
+  const container = $('tTable');
+  if (!container) return;
+
+  if (!filtered.length) {
+    container.innerHTML =
+      '<div class="empty">No se encontraron eventos con estos filtros.</div>';
+    return;
+  }
+
+  const visible = filtered.slice(0, ticketLimit);
+  const head = `<div class="ticket-head">
+    <span>Evento</span>
+    <span>Equipo / HUB</span>
+    <span>Estado</span>
+    <span>Actualizado</span>
+    <span>Acción</span>
+  </div>`;
+
+  const rowsHtml = visible
+    .map((r) => {
+      const statusClass = getStatusClass(r.estado);
+      const isSelected = store.selCorr === r.corr;
+      const corrAttr = escapeHtml(r.corr);
+      return `<div class="ticket-row ${isSelected ? 'selected' : ''}" data-select-corr="${corrAttr}">
+        <div class="report-main-text">
+          <div class="report-title-line">
+            <span class="ticket-id">${escapeHtml(r.id)}</span>
+            <span class="report-title">${escapeHtml(r.tipoFalla)}</span>
+          </div>
+        </div>
+        <div class="report-node" title="${escapeHtml(r.olt)}">${escapeHtml(r.olt || '—')}</div>
+        <div>
+          <span class="status-pill ${statusClass}">
+            <span class="status-dot"></span>
+            <span>${escapeHtml(getFriendlyStatusLabel(r.estado))}</span>
+          </span>
+        </div>
+        <div class="report-date">${escapeHtml(formatFriendlyDate(r.timestamp))}</div>
+        <div class="ticket-row-action">
+          <button type="button" class="btn-action btn-ticket" data-select-corr="${corrAttr}">
+            ${renderIcon('ticket', 'icon-xs')}Ver ticket
+          </button>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  const moreBtn =
+    filtered.length > ticketLimit
+      ? `<div class="panel-more-wrap"><button type="button" class="btn ghost w-full" data-action="more-tickets">Ver más (${filtered.length - ticketLimit})</button></div>`
+      : '';
+
+  const footer = `<div class="panel-footer"><span>Mostrando <b>${visible.length}</b> de <b>${filtered.length}</b></span></div>`;
+
+  container.innerHTML = head + rowsHtml + moreBtn + footer;
 }
 
 export function renderAutoInbox() {
@@ -56,31 +154,95 @@ export function renderAutoInbox() {
     .map(
       (item, idx) =>
         `<div class="mini">
-          <div class="m1">${escapeHtml(new Date(item.ts).toLocaleString('es-VE'))}</div>
+          <div class="m1">${escapeHtml(item.id || '')} · ${escapeHtml(new Date(item.ts).toLocaleString('es-VE'))}</div>
           <div class="m2">${escapeHtml(item.texto).slice(0, 240)}…</div>
-          <button type="button" class="btn-action btn-ticket mt-sm" data-copy-auto="${idx}">${renderIcon('copy', 'icon-sm')}Copiar</button>
+          <div class="acts mt-sm">
+            <button type="button" class="btn-action btn-update" data-open-auto="${idx}">${renderIcon('ticket', 'icon-sm')}Ver</button>
+            <button type="button" class="btn-action btn-ticket" data-copy-auto="${idx}">${renderIcon('copy', 'icon-sm')}Copiar</button>
+          </div>
         </div>`
     )
     .join('');
 }
 
 export function initTicketView() {
-  $('mSel').addEventListener('change', renderTicketPreview);
+  const modal = $('ticketModal');
+
+  $('mSearch').addEventListener('input', () => {
+    ticketLimit = TICKET_PAGE_STEP;
+    renderTicketTable();
+  });
+
+  $('tPeriod').addEventListener('change', (event) => {
+    ticketPeriod = event.target.value;
+    ticketLimit = TICKET_PAGE_STEP;
+    renderTicketTable();
+  });
+
+  $('tChips').addEventListener('click', (event) => {
+    const btn = event.target.closest('.filter-btn');
+    if (!btn) return;
+    ticketStatus = btn.dataset.ts || '';
+    ticketLimit = TICKET_PAGE_STEP;
+    syncTicketTabs();
+    renderTicketTable();
+  });
+
+  $('tTable').addEventListener('click', (event) => {
+    const moreBtn = event.target.closest('[data-action="more-tickets"]');
+    if (moreBtn) {
+      ticketLimit += TICKET_PAGE_STEP;
+      renderTicketTable();
+      return;
+    }
+
+    const rowEl = event.target.closest('[data-select-corr]');
+    if (!rowEl) return;
+    openTicketFor(rowEl.dataset.selectCorr);
+  });
+
+  modal.addEventListener('click', (event) => {
+    if (event.target === modal) {
+      closeTicketModal();
+    }
+  });
+
+  $('btnCloseTicketModal').addEventListener('click', closeTicketModal);
+  $('btnCloseTicketFooter').addEventListener('click', closeTicketModal);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && modal.classList.contains('show')) {
+      closeTicketModal();
+    }
+  });
 
   $('btnCopyTicket').addEventListener('click', () => {
     copyText($('mPrev').textContent);
   });
 
   $('btnMailTicket').addEventListener('click', () => {
-    const selected = $('mSel').selectedOptions[0];
-    const label = selected && selected.value ? selected.textContent : 'Evento';
-    openMailto(`REPORTE NOC · ${label}`, $('mPrev').textContent);
+    const title = $('tmTitle').textContent || 'Evento';
+    openMailto(`REPORTE NOC · ${title}`, $('mPrev').textContent);
   });
 
   $('autoList').addEventListener('click', (event) => {
-    const btn = event.target.closest('[data-copy-auto]');
-    if (!btn) return;
-    const index = parseInt(btn.dataset.copyAuto, 10);
+    const openBtn = event.target.closest('[data-open-auto]');
+    if (openBtn) {
+      const index = parseInt(openBtn.dataset.openAuto, 10);
+      const entry = store.bandeja[index];
+      if (entry) {
+        openTicketModal({
+          title: entry.id ? `Ticket · ${entry.id}` : 'Ticket automático',
+          subtitle: new Date(entry.ts).toLocaleString('es-VE'),
+          text: entry.texto,
+        });
+      }
+      return;
+    }
+
+    const copyBtn = event.target.closest('[data-copy-auto]');
+    if (!copyBtn) return;
+    const index = parseInt(copyBtn.dataset.copyAuto, 10);
     const entry = store.bandeja[index];
     if (entry) {
       copyText(entry.texto);

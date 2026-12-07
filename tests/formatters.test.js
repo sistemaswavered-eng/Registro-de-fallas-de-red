@@ -88,7 +88,7 @@ describe('formatters domain logic', () => {
     assert.match(finalizacion, /Se finaliza evento\. Para su información\.$/);
   });
 
-  it('formats cierre report using r.estado (never undefined) and filters finalized events', () => {
+  it('formats cierre report including both active and finalized events using r.estado', () => {
     const report = formatCierreReport({
       turno: 'Nocturno',
       fecha: '07/12/2026',
@@ -111,6 +111,9 @@ describe('formatters domain logic', () => {
           estado: 'FINALIZACION',
           tipoFalla: 'Avería de Red',
           olt: 'HUB-BLUESKY',
+          ticket: 'TK-099',
+          usuarios: 12,
+          tiempoAfectacion: '45 min',
         },
       ],
     });
@@ -118,10 +121,44 @@ describe('formatters domain logic', () => {
     assert.match(report, /\*Turno:\* Nocturno/);
     assert.match(report, /\*PROVEEDOR DE SERVICIOS \(ENLACE\)\*\nSin novedades\./);
     assert.match(report, /\*AVERÍAS Y\/O FALLAS DE RED - ANTENAS\*\nSin novedades\./);
-    assert.match(report, /🔹 Estatus: ACTUALIZACION/);
+    assert.match(report, /\*EVENTOS ACTIVOS \/ PENDIENTES POR FINALIZAR:\*/);
+    assert.match(report, /EV-A-0000007[\s\S]*🔹 Estatus: ACTUALIZACION/);
+    assert.match(report, /\*EVENTOS FINALIZADOS DEL DÍA:\*/);
+    assert.match(
+      report,
+      /EV-F-0000006\n🔹 Ticket: TK-099\n🔹 Usuarios: 12\n🔹 Estatus: FINALIZACION\n🔹 T\. Afectación: 45 min/
+    );
     assert.doesNotMatch(report, /undefined/);
-    assert.doesNotMatch(report, /EV-F-0000006/);
     assert.match(report, /\*Adicional:\* Seguimiento en curso$/);
+  });
+
+  it('formats cierre report when only finalized events are selected', () => {
+    const report = formatCierreReport({
+      turno: 'Diurno',
+      fecha: '07/12/2026',
+      hora: '19:00:00',
+      proveedor: 'Sin novedades.',
+      antenas: 'Sin novedades.',
+      adicional: '',
+      eventos: [
+        {
+          id: 'EV-F-0000010',
+          estado: 'FINALIZACION',
+          tipoFalla: 'Avería de Red',
+          olt: 'HUB-CARUPANO',
+          ticket: 'TK-150',
+          usuarios: 25,
+          tiempoAfectacion: '1 hora(s) 20 minuto(s)',
+        },
+      ],
+    });
+
+    assert.match(
+      report,
+      /\*EVENTOS ACTIVOS \/ PENDIENTES POR FINALIZAR:\*\nSin eventos activos pendientes por finalizar\./
+    );
+    assert.match(report, /\*EVENTOS FINALIZADOS DEL DÍA:\*\n\*Avería de Red en HUB-CARUPANO\*/);
+    assert.match(report, /EV-F-0000010/);
   });
 
   it('formats cierre report empty state when no pending events are selected', () => {
@@ -136,6 +173,7 @@ describe('formatters domain logic', () => {
     });
 
     assert.match(report, /Sin eventos activos pendientes por finalizar\./);
+    assert.doesNotMatch(report, /\*EVENTOS FINALIZADOS DEL DÍA:\*/);
     assert.doesNotMatch(report, /\*Adicional:\*/);
   });
 

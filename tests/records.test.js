@@ -11,6 +11,11 @@ import {
   calculateElapsedSinceStart,
   buildSignature,
   computeEventStats,
+  getLocalDateKey,
+  isDateGroupExpanded,
+  filterTicketEvents,
+  prepareTicketEvents,
+  getCierreCandidateEvents,
 } from '../js/domain/records.js';
 
 describe('records domain logic', () => {
@@ -172,5 +177,255 @@ describe('records domain logic', () => {
       finalizacion: 2,
       finalizadosHoy: 1,
     });
+  });
+
+  it('formats local YYYY-MM-DD key and collapses non-today date groups by default', () => {
+    const today = getLocalDateKey(new Date('2026-12-07T10:00:00'));
+    assert.equal(today, '2026-12-07');
+
+    const openDates = new Set(['2026-12-05']);
+    const closedDates = new Set();
+
+    assert.equal(isDateGroupExpanded('2026-12-07', { today, openDates, closedDates }), true);
+    assert.equal(isDateGroupExpanded('2026-12-06', { today, openDates, closedDates }), false);
+    assert.equal(isDateGroupExpanded('2026-12-05', { today, openDates, closedDates }), true);
+
+    closedDates.add('2026-12-07');
+    assert.equal(isDateGroupExpanded('2026-12-07', { today, openDates, closedDates }), false);
+  });
+
+  it('filters ticket events case-insensitively across id, tipoFalla, olt, ticket, estado, fecha, and observacion', () => {
+    const events = [
+      {
+        id: 'EV-I-0000010',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        ticket: 'TK-100',
+        estado: 'INICIO',
+        fecha: '2026-12-07',
+        observacion: 'Fibra cortada',
+      },
+      {
+        id: 'EV-A-0000011',
+        tipoFalla: 'Afectación OLT',
+        olt: 'OLT6-ZONA1',
+        ticket: 'TK-205',
+        estado: 'ACTUALIZACION',
+        fecha: '2026-12-06',
+        observacion: 'Revisión de energía',
+      },
+    ];
+
+    assert.equal(filterTicketEvents(events, '   ').length, 2);
+    assert.deepEqual(
+      filterTicketEvents(events, 'carupano').map((e) => e.id),
+      ['EV-I-0000010']
+    );
+    assert.deepEqual(
+      filterTicketEvents(events, 'tk-205').map((e) => e.id),
+      ['EV-A-0000011']
+    );
+    assert.deepEqual(
+      filterTicketEvents(events, '0000011').map((e) => e.id),
+      ['EV-A-0000011']
+    );
+    assert.deepEqual(filterTicketEvents(events, 'inexistente'), []);
+  });
+
+  it('sorts ticket events newest-first and filters by status, period, and query', () => {
+    const now = new Date('2026-12-07T12:00:00');
+    const events = [
+      {
+        id: 'EV-I-0000001',
+        corr: '0000001',
+        estado: 'FINALIZACION',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        timestamp: '2026-11-20T10:00:00',
+      },
+      {
+        id: 'EV-I-0000002',
+        corr: '0000002',
+        estado: 'INICIO',
+        tipoFalla: 'Afectación OLT',
+        olt: 'OLT6-ZONA1',
+        timestamp: '2026-12-05T08:00:00',
+      },
+      {
+        id: 'EV-A-0000003',
+        corr: '0000003',
+        estado: 'ACTUALIZACION',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-BLUESKY',
+        timestamp: '2026-12-07T09:30:00',
+      },
+    ];
+
+    const allSorted = prepareTicketEvents(events, { nowDate: now });
+    assert.deepEqual(
+      allSorted.map((e) => e.id),
+      ['EV-A-0000003', 'EV-I-0000002', 'EV-I-0000001']
+    );
+
+    const active = prepareTicketEvents(events, { status: 'ACTIVOS', nowDate: now });
+    assert.deepEqual(
+      active.map((e) => e.id),
+      ['EV-A-0000003', 'EV-I-0000002']
+    );
+
+    const todayOnly = prepareTicketEvents(events, { period: 'today', nowDate: now });
+    assert.deepEqual(
+      todayOnly.map((e) => e.id),
+      ['EV-A-0000003']
+    );
+
+    const last7d = prepareTicketEvents(events, { period: '7d', nowDate: now });
+    assert.deepEqual(
+      last7d.map((e) => e.id),
+      ['EV-A-0000003', 'EV-I-0000002']
+    );
+
+    const queried = prepareTicketEvents(events, { query: 'bluesky', status: 'ACTUALIZACION', nowDate: now });
+    assert.deepEqual(
+      queried.map((e) => e.id),
+      ['EV-A-0000003']
+    );
+  });
+
+  it('collects active events and all events created, updated, or finalized today for cierre', () => {
+    const now = new Date('2026-12-07T18:00:00');
+    const rows = [
+      // 1. Active from a previous day (no rows today)
+      normalizeRecord({
+        id: 'EV-I-0000001',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-05',
+        hora: '14:00',
+        timestamp: '2026-12-05T14:00:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+      }),
+      // 2. Started yesterday, finalized today
+      normalizeRecord({
+        id: 'EV-I-0000002',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-06',
+        hora: '20:00',
+        timestamp: '2026-12-06T20:00:00',
+        tipoFalla: 'Afectación OLT',
+        olt: 'OLT6-ZONA1',
+      }),
+      normalizeRecord({
+        id: 'EV-F-0000002',
+        estado: 'FINALIZACION',
+        tipoRegistro: 'FINALIZACION',
+        fecha: '2026-12-06',
+        hora: '20:00',
+        horaAccion: '09:15',
+        timestamp: '2026-12-07T09:15:00',
+      }),
+      // 3. Created and finalized today
+      normalizeRecord({
+        id: 'EV-I-0000003',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-07',
+        hora: '10:00',
+        timestamp: '2026-12-07T10:00:00',
+        tipoFalla: 'Problemas en NAP',
+        olt: 'HUB-VILLA-ROSA',
+      }),
+      normalizeRecord({
+        id: 'EV-F-0000003',
+        estado: 'FINALIZACION',
+        tipoRegistro: 'FINALIZACION',
+        fecha: '2026-12-07',
+        hora: '10:00',
+        horaAccion: '12:30',
+        timestamp: '2026-12-07T12:30:00',
+      }),
+      // 4. Started yesterday, updated today (still active)
+      normalizeRecord({
+        id: 'EV-I-0000004',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-06',
+        hora: '22:00',
+        timestamp: '2026-12-06T22:00:00',
+        tipoFalla: 'LOS Total-OLT',
+        olt: 'HUB-BLUESKY',
+      }),
+      normalizeRecord({
+        id: 'EV-A-0000004',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        fecha: '2026-12-06',
+        hora: '22:00',
+        horaAccion: '15:00',
+        timestamp: '2026-12-07T15:00:00',
+      }),
+      // 5. Created today (still active)
+      normalizeRecord({
+        id: 'EV-I-0000005',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-07',
+        hora: '16:45',
+        timestamp: '2026-12-07T16:45:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-ATAMO-ARISMENDI',
+      }),
+      // 6. Finalized on a previous day with no activity today (must be excluded)
+      normalizeRecord({
+        id: 'EV-I-0000006',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-05',
+        hora: '08:00',
+        timestamp: '2026-12-05T08:00:00',
+        tipoFalla: 'Mtto. de Red óptica',
+        olt: 'OLT1-R3-ZONA1',
+      }),
+      normalizeRecord({
+        id: 'EV-F-0000006',
+        estado: 'FINALIZACION',
+        tipoRegistro: 'FINALIZACION',
+        fecha: '2026-12-05',
+        hora: '08:00',
+        horaAccion: '19:00',
+        timestamp: '2026-12-05T19:00:00',
+      }),
+    ];
+
+    const candidates = getCierreCandidateEvents({ rows, nowDate: now });
+    assert.deepEqual(
+      candidates.map((ev) => ev.corr),
+      ['0000005', '0000004', '0000001', '0000003', '0000002']
+    );
+
+    // Fallback when consolidated has fechaFinal === today without timestamp
+    const fallbackCandidates = getCierreCandidateEvents({
+      consolidated: [
+        {
+          id: 'EV-F-0000009',
+          corr: '0000009',
+          estado: 'FINALIZACION',
+          fechaFinal: '2026-12-07',
+        },
+        {
+          id: 'EV-F-0000008',
+          corr: '0000008',
+          estado: 'FINALIZACION',
+          fechaFinal: '2026-12-06',
+        },
+      ],
+      nowDate: now,
+    });
+    assert.deepEqual(
+      fallbackCandidates.map((ev) => ev.corr),
+      ['0000009']
+    );
   });
 });

@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   EXPORT_COLUMNS,
+  sortExportRecordsDescending,
   filterExportRecords,
   escapeCsvCell,
   buildCsv,
@@ -11,20 +12,107 @@ import {
 
 describe('export domain logic', () => {
   const rows = [
-    { id: 'EV-I-0000001', estado: 'INICIO', tipoFalla: 'Avería de Red', olt: 'HUB-CARUPANO' },
-    { id: 'EV-A-0000001', estado: 'ACTUALIZACION', tipoFalla: 'Avería de Red', olt: 'HUB-CARUPANO' },
-    { id: 'EV-I-0000002', estado: 'MONITOREO', tipoFalla: 'Afectación OLT', olt: 'OLT6-ZONA1' },
-    { id: 'EV-F-0000003', estado: 'FINALIZACION', tipoFalla: 'Problemas en NAP', olt: 'OLT1-R3-ZONA1' },
+    {
+      id: 'EV-I-0000001',
+      estado: 'INICIO',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      timestamp: '2026-12-07T08:00:00.000Z',
+    },
+    {
+      id: 'EV-A-0000001',
+      estado: 'ACTUALIZACION',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      timestamp: '2026-12-07T09:00:00.000Z',
+    },
+    {
+      id: 'EV-I-0000002',
+      estado: 'MONITOREO',
+      tipoFalla: 'Afectación OLT',
+      olt: 'OLT6-ZONA1',
+      timestamp: '2026-12-07T10:00:00.000Z',
+    },
+    {
+      id: 'EV-F-0000003',
+      estado: 'FINALIZACION',
+      tipoFalla: 'Problemas en NAP',
+      olt: 'OLT1-R3-ZONA1',
+      timestamp: '2026-12-07T11:00:00.000Z',
+    },
   ];
 
   const consolidated = [
-    { id: 'EV-A-0000001', estado: 'ACTUALIZACION', tipoFalla: 'Avería de Red', olt: 'HUB-CARUPANO' },
-    { id: 'EV-I-0000002', estado: 'MONITOREO', tipoFalla: 'Afectación OLT', olt: 'OLT6-ZONA1' },
-    { id: 'EV-F-0000003', estado: 'FINALIZACION', tipoFalla: 'Problemas en NAP', olt: 'OLT1-R3-ZONA1' },
+    {
+      id: 'EV-A-0000001',
+      estado: 'ACTUALIZACION',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      timestamp: '2026-12-07T09:00:00.000Z',
+    },
+    {
+      id: 'EV-I-0000002',
+      estado: 'MONITOREO',
+      tipoFalla: 'Afectación OLT',
+      olt: 'OLT6-ZONA1',
+      timestamp: '2026-12-07T10:00:00.000Z',
+    },
+    {
+      id: 'EV-F-0000003',
+      estado: 'FINALIZACION',
+      tipoFalla: 'Problemas en NAP',
+      olt: 'OLT1-R3-ZONA1',
+      timestamp: '2026-12-07T11:00:00.000Z',
+    },
   ];
 
-  it('filters export records by scope and status', () => {
-    assert.equal(filterExportRecords({ rows, consolidated, scope: 'consolidated', status: '' }).length, 3);
+  it('defines clear Spanish column headers for row 1', () => {
+    assert.deepEqual(
+      EXPORT_COLUMNS.map((c) => c.label),
+      [
+        'ID Evento',
+        'Estado',
+        'Analista',
+        'Fecha Inicio',
+        'Hora Inicio',
+        'Hora Acción',
+        'Tipo de Falla',
+        'Equipo / HUB / OLT',
+        'Origen',
+        'Tarjeta',
+        'PON',
+        'Caja NAP',
+        'Coordenadas NAP',
+        'Usuarios',
+        'Ticket',
+        'Tiempo Afectación',
+        'Observación',
+        'Acciones',
+        'Timestamp',
+      ]
+    );
+  });
+
+  it('sorts export records descending by timestamp and correlativo tie-breaker', () => {
+    const sorted = sortExportRecordsDescending([
+      { id: 'EV-I-0000001', timestamp: '2026-12-06T10:00:00Z' },
+      { id: 'EV-I-0000004', timestamp: '' },
+      { id: 'EV-I-0000003', timestamp: '2026-12-07T12:00:00Z' },
+      { id: 'EV-I-0000002', timestamp: '2026-12-07T12:00:00Z' },
+    ]);
+
+    assert.deepEqual(
+      sorted.map((r) => r.id),
+      ['EV-I-0000003', 'EV-I-0000002', 'EV-I-0000001', 'EV-I-0000004']
+    );
+  });
+
+  it('filters export records by scope and status and orders descending', () => {
+    const allConsolidated = filterExportRecords({ rows, consolidated, scope: 'consolidated', status: '' });
+    assert.deepEqual(
+      allConsolidated.map((r) => r.id),
+      ['EV-F-0000003', 'EV-I-0000002', 'EV-A-0000001']
+    );
     assert.equal(filterExportRecords({ rows, consolidated, scope: 'all', status: '' }).length, 4);
 
     const activeConsolidated = filterExportRecords({
@@ -33,7 +121,10 @@ describe('export domain logic', () => {
       scope: 'consolidated',
       status: 'ACTIVOS',
     });
-    assert.equal(activeConsolidated.length, 2);
+    assert.deepEqual(
+      activeConsolidated.map((r) => r.id),
+      ['EV-I-0000002', 'EV-A-0000001']
+    );
     assert.ok(activeConsolidated.every((r) => r.estado !== 'FINALIZACION'));
 
     const onlyFinal = filterExportRecords({
@@ -46,17 +137,19 @@ describe('export domain logic', () => {
     assert.equal(onlyFinal[0].id, 'EV-F-0000003');
   });
 
-  it('escapes CSV cells with commas, quotes, newlines, and nullish values', () => {
+  it('escapes CSV cells with delimiter awareness, quotes, newlines, and nullish values', () => {
     assert.equal(escapeCsvCell(null), '');
     assert.equal(escapeCsvCell(undefined), '');
     assert.equal(escapeCsvCell(0), '0');
     assert.equal(escapeCsvCell('simple'), 'simple');
-    assert.equal(escapeCsvCell('a, b'), '"a, b"');
+    assert.equal(escapeCsvCell('a, b'), 'a, b');
+    assert.equal(escapeCsvCell('a; b'), '"a; b"');
+    assert.equal(escapeCsvCell('a, b', ','), '"a, b"');
     assert.equal(escapeCsvCell('dice "hola"'), '"dice ""hola"""');
     assert.equal(escapeCsvCell('linea1\nlinea2'), '"linea1\nlinea2"');
   });
 
-  it('builds UTF-8 BOM CSV with headers and CRLF line endings', () => {
+  it('builds UTF-8 BOM semicolon CSV with row 1 headers and CRLF line endings', () => {
     const csv = buildCsv([
       {
         id: 'EV-I-0000001',
@@ -64,7 +157,7 @@ describe('export domain logic', () => {
         analista: 'David Moro',
         fecha: '2026-12-07',
         hora: '09:00',
-        tipoFalla: 'Avería, Fibra',
+        tipoFalla: 'Avería; Fibra',
         olt: 'HUB-CARUPANO',
         observacion: 'Corte "principal"\nen poste',
         usuarios: 15,
@@ -73,12 +166,12 @@ describe('export domain logic', () => {
 
     assert.ok(csv.startsWith('\uFEFF'));
     const lines = csv.slice(1).split('\r\n');
-    assert.equal(lines[0], EXPORT_COLUMNS.map((c) => c.label).join(','));
-    assert.match(csv, /"Avería, Fibra"/);
+    assert.equal(lines[0], EXPORT_COLUMNS.map((c) => c.label).join(';'));
+    assert.match(csv, /"Avería; Fibra"/);
     assert.match(csv, /"Corte ""principal""\nen poste"/);
   });
 
-  it('builds pretty-printed JSON preserving all records', () => {
+  it('builds pretty-printed JSON preserving all records in descending order', () => {
     const json = buildJson(consolidated);
     const parsed = JSON.parse(json);
     assert.deepEqual(parsed, consolidated);

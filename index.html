@@ -10,13 +10,18 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=25">
-  <link rel="stylesheet" href="css/layout.css?v=25">
-  <link rel="stylesheet" href="css/components.css?v=25">
+  <link rel="stylesheet" href="css/variables.css?v=33">
+  <link rel="stylesheet" href="css/layout.css?v=33">
+  <link rel="stylesheet" href="css/components.css?v=33">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
     <defs>
+      <symbol id="icon-menu" viewBox="0 0 24 24">
+        <line x1="3" y1="6" x2="21" y2="6" />
+        <line x1="3" y1="12" x2="21" y2="12" />
+        <line x1="3" y1="18" x2="21" y2="18" />
+      </symbol>
       <symbol id="icon-grid" viewBox="0 0 24 24">
         <rect x="3" y="3" width="7" height="7" rx="1" />
         <rect x="14" y="3" width="7" height="7" rx="1" />
@@ -155,7 +160,7 @@
     </defs>
   </svg>
 
-  <aside class="sidebar">
+  <aside class="sidebar" id="sidebar">
     <div class="sidebar-top">
       <div class="brand">
         <div class="brand-mark">
@@ -165,6 +170,9 @@
           <span class="brand-title">NOC Wave</span>
           <span class="brand-subtitle">REGISTRO DE FALLAS</span>
         </div>
+        <button type="button" class="sidebar-close" id="btnSidebarClose" aria-label="Cerrar menú">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
       </div>
 
       <div class="sidebar-status">
@@ -188,28 +196,25 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-clipboard-list"></use></svg>
           <span>Cierre de jornada</span>
         </button>
-      </nav>
-    </div>
-
-    <div class="sidebar-bottom">
-      <div class="sidebar-export-card">
-        <div class="sidebar-export-eyebrow">DATOS</div>
-        <div class="sidebar-export-title">Exporta tus reportes</div>
-        <p class="sidebar-export-desc">Descarga el registro completo en formato CSV o JSON.</p>
-        <button type="button" class="btn-sidebar-export" data-go="export">
-          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>
+        <button type="button" class="nav-item" data-go="export">
+          <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
           <span>Exportar datos</span>
         </button>
-      </div>
-      <div class="sidebar-footer">Sincronización automática cada 8 s.</div>
+      </nav>
     </div>
   </aside>
+  <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
   <div class="app-content">
     <header class="topbar">
-      <div>
-        <div class="topbar-date" id="topbarDate">Cargando fecha…</div>
-        <div class="topbar-title" id="topbarTitle">Centro de reportes</div>
+      <div class="topbar-left">
+        <button type="button" class="menu-toggle" id="btnMenuToggle" aria-label="Abrir menú" aria-controls="sidebar" aria-expanded="false">
+          <svg class="icon icon-lg" aria-hidden="true"><use href="#icon-menu"></use></svg>
+        </button>
+        <div>
+          <div class="topbar-date" id="topbarDate">Cargando fecha…</div>
+          <div class="topbar-title" id="topbarTitle">Centro de reportes</div>
+        </div>
       </div>
       <button type="button" class="btn topbar-cta" id="btnTopNew">
         <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-plus"></use></svg>
@@ -221,13 +226,8 @@
       <section class="page on" id="pLive">
         <div class="banner" id="banner"></div>
 
-        <div class="hero-header">
-          <div>
-            <div class="hero-eyebrow">Resumen operativo</div>
-            <h1 class="hero-title">Mantén todo bajo control</h1>
-            <p class="hero-subtitle">Supervisa las incidencias de red y coordina las soluciones desde un solo lugar.</p>
-          </div>
-          <div class="update-info" id="sub">Conectando con el registro…</div>
+        <div class="status-strip">
+          <div class="update-info" id="sub">Conectando…</div>
         </div>
 
         <div class="kpi-grid" id="kpiGrid"></div>
@@ -258,13 +258,13 @@
 
           <div class="panel-toolbar">
             <div>
-              <h2 class="panel-title">Registro de incidencias</h2>
-              <p class="panel-subtitle" id="listSubtitle">0 reportes registrados en total</p>
+              <h2 class="panel-title">Incidencias</h2>
+              <p class="panel-subtitle" id="listSubtitle">0 reportes</p>
             </div>
             <div class="panel-toolbar-actions">
               <div class="search-field">
                 <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-                <input id="q" class="search-bar" placeholder="Buscar reporte, equipo o analista...">
+                <input id="q" class="search-bar" placeholder="Buscar reporte, equipo o ID...">
               </div>
               <button type="button" class="btn ghost btn-compact" id="btnQuickExport">
                 <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>
@@ -279,9 +279,7 @@
 
       <section class="page" id="pNew">
         <div class="page-header">
-          <div class="page-breadcrumb">Operaciones &gt; Nuevo reporte</div>
-          <h1 class="hero-title">Registrar evento de red</h1>
-          <p class="hero-subtitle">Documenta nuevas incidencias, actualizaciones o finalizaciones en el registro central.</p>
+          <h1 class="hero-title">Registrar evento</h1>
         </div>
 
         <div class="panel-card panel-card--padded">
@@ -422,38 +420,66 @@
 
       <section class="page" id="pTicket">
         <div class="page-header">
-          <div class="page-breadcrumb">Operaciones &gt; Tickets</div>
           <h1 class="hero-title">Generar ticket</h1>
-          <p class="hero-subtitle">Previsualiza, copia para WhatsApp o envía por correo el reporte formateado de cualquier evento.</p>
         </div>
 
-        <div class="panel-card panel-card--padded">
-          <label for="mSel">Seleccionar evento</label>
-          <select id="mSel"><option value="">— Elegir evento —</option></select>
-          <div class="ticket mt-md" id="mPrev">Selecciona un evento para ver el ticket listo para WhatsApp.</div>
-          <div class="acts">
-            <button type="button" class="btn wa big" id="btnCopyTicket">
-              <svg class="icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
-              <span>Copiar para WhatsApp</span>
+        <div class="panel-card">
+          <div class="tab-bar" id="tChips">
+            <button type="button" class="filter-btn active" data-ts="">
+              <span>Todos</span>
+              <span class="tab-count" data-tcount="">0</span>
             </button>
-            <button type="button" class="btn mail big" id="btnMailTicket">
-              <svg class="icon" aria-hidden="true"><use href="#icon-mail"></use></svg>
-              <span>Enviar por correo</span>
+            <button type="button" class="filter-btn" data-ts="ACTIVOS">
+              <span>Activos</span>
+              <span class="tab-count" data-tcount="ACTIVOS">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-ts="INICIO">
+              <span>Iniciados</span>
+              <span class="tab-count" data-tcount="INICIO">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-ts="ACTUALIZACION">
+              <span>Actualizados</span>
+              <span class="tab-count" data-tcount="ACTUALIZACION">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-ts="MONITOREO">
+              <span>Monitoreo</span>
+              <span class="tab-count" data-tcount="MONITOREO">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-ts="FINALIZACION">
+              <span>Finalizados</span>
+              <span class="tab-count" data-tcount="FINALIZACION">0</span>
             </button>
           </div>
-          <label class="mt-xl label-with-icon">
+
+          <div class="panel-toolbar">
+            <div class="search-field">
+              <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+              <input id="mSearch" class="search-bar" placeholder="Buscar por ID, falla, HUB/OLT o ticket...">
+            </div>
+            <div class="panel-toolbar-actions">
+              <select id="tPeriod" class="select-compact" aria-label="Filtrar por fecha">
+                <option value="">Todas las fechas</option>
+                <option value="today">Hoy</option>
+                <option value="7d">Últimos 7 días</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="tTable"></div>
+        </div>
+
+        <div class="panel-card panel-card--padded mt-lg">
+          <label class="label-with-icon">
             <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-bell"></use></svg>
             <span>Tickets generados automáticamente</span>
           </label>
-          <div id="autoList"></div>
+          <div id="autoList" class="mt-md"></div>
         </div>
       </section>
 
       <section class="page" id="pCierre">
         <div class="page-header">
-          <div class="page-breadcrumb">Operaciones &gt; Cierre de jornada</div>
-          <h1 class="hero-title">Reporte de cierre de jornada</h1>
-          <p class="hero-subtitle">Consolida novedades de enlace, antenas y eventos activos pendientes antes de finalizar el turno.</p>
+          <h1 class="hero-title">Cierre de jornada</h1>
         </div>
 
         <div class="panel-card panel-card--padded">
@@ -486,7 +512,14 @@
               <textarea id="cAnt" class="textarea-compact" placeholder="Sin novedades."></textarea>
             </div>
             <div class="col-span-full">
-              <label>EVENTOS ACTIVOS / PENDIENTES POR FINALIZAR <small>(marcar los que se incluyen)</small></label>
+              <div class="cierre-list-head">
+                <label>EVENTOS DEL DÍA Y ACTIVOS <small>(creados, actualizados, finalizados hoy o activos)</small></label>
+                <div class="cierre-list-tools">
+                  <button type="button" class="btn-chip" id="btnCierreAll">Todos</button>
+                  <button type="button" class="btn-chip" id="btnCierreActive">Solo activos</button>
+                  <button type="button" class="btn-chip" id="btnCierreNone">Ninguno</button>
+                </div>
+              </div>
               <div class="ev-list" id="cList"></div>
             </div>
             <div class="col-span-full">
@@ -515,9 +548,7 @@
 
       <section class="page" id="pExport">
         <div class="page-header">
-          <div class="page-breadcrumb">Datos &gt; Exportación</div>
           <h1 class="hero-title">Exportar datos</h1>
-          <p class="hero-subtitle">Descarga tus registros consolidados o el historial completo en formato CSV o JSON.</p>
         </div>
 
         <div class="panel-card panel-card--padded export-card">
@@ -581,8 +612,34 @@
     </div>
   </div>
 
+  <div class="sheet" id="ticketModal">
+    <div class="sbox sbox--ticket">
+      <div class="sbox-header">
+        <div>
+          <h3 id="tmTitle">Ticket de incidencia</h3>
+          <div class="hint" id="tmBase"></div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseTicketModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <div class="ticket" id="mPrev"></div>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn wa" id="btnCopyTicket">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-copy"></use></svg>
+          <span>Copiar WhatsApp</span>
+        </button>
+        <button type="button" class="btn mail" id="btnMailTicket">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-mail"></use></svg>
+          <span>Enviar correo</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCloseTicketFooter">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=25"></script>
+  <script type="module" src="js/main.js?v=33"></script>
 </body>
 </html>

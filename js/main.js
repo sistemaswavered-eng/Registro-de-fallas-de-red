@@ -2,7 +2,7 @@ import { POLL_INTERVAL_MS } from './config.js';
 import { formatTicketText } from './domain/formatters.js';
 import { fetchFeed } from './services/api.js';
 import { applySyncedRows, pushInboxEntry, store } from './state/store.js';
-import { initCierreView, prepareCierre } from './ui/cierreView.js';
+import { initCierreView, prepareCierre, refreshCierreEvents } from './ui/cierreView.js';
 import { $, showToast } from './ui/dom.js';
 import { initExportView, updateExportSummary } from './ui/exportView.js';
 import {
@@ -21,7 +21,7 @@ import { initSheetModal, openSheet } from './ui/sheetModal.js';
 import {
   initTicketView,
   openTicketFor,
-  populateTicketSelect,
+  renderTicketTable,
   renderAutoInbox,
   showDirectTicket,
 } from './ui/ticketView.js';
@@ -45,6 +45,22 @@ function updateTopbarDate() {
   dateEl.textContent = formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
+function setMobileMenuOpen(isOpen) {
+  const sidebar = $('sidebar');
+  const backdrop = $('sidebarBackdrop');
+  const toggleBtn = $('btnMenuToggle');
+  if (!sidebar || !backdrop || !toggleBtn) return;
+
+  sidebar.classList.toggle('open', isOpen);
+  backdrop.classList.toggle('show', isOpen);
+  document.body.classList.toggle('menu-open', isOpen);
+  toggleBtn.setAttribute('aria-expanded', String(isOpen));
+}
+
+function closeMobileMenu() {
+  setMobileMenuOpen(false);
+}
+
 function navigateTo(pageName) {
   document.querySelectorAll('.page').forEach((page) => page.classList.remove('on'));
   const target = $(`p${pageName.charAt(0).toUpperCase()}${pageName.slice(1)}`);
@@ -66,6 +82,7 @@ function navigateTo(pageName) {
   } else if (pageName === 'export') {
     updateExportSummary();
   }
+  closeMobileMenu();
   window.scrollTo(0, 0);
 }
 
@@ -86,9 +103,12 @@ async function sync(manual = false) {
 
     if (changed) {
       renderLiveList();
-      populateTicketSelect();
+      renderTicketTable();
       populateOlts(store.rows);
       updateExportSummary();
+      if ($('pCierre')?.classList.contains('on')) {
+        refreshCierreEvents();
+      }
     }
   } catch {
     setConnectionStatus(false, store.rows.length);
@@ -107,6 +127,25 @@ function initNavigation() {
 
   $('btnTopNew').addEventListener('click', () => navigateTo('new'));
   $('btnQuickExport').addEventListener('click', () => navigateTo('export'));
+
+  $('btnMenuToggle').addEventListener('click', () => {
+    const isOpen = $('sidebar').classList.contains('open');
+    setMobileMenuOpen(!isOpen);
+  });
+  $('btnSidebarClose').addEventListener('click', closeMobileMenu);
+  $('sidebarBackdrop').addEventListener('click', closeMobileMenu);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && $('sidebar').classList.contains('open')) {
+      closeMobileMenu();
+    }
+  });
+
+  window.matchMedia('(min-width: 901px)').addEventListener('change', (event) => {
+    if (event.matches) {
+      closeMobileMenu();
+    }
+  });
 }
 
 function bootstrap() {
@@ -117,10 +156,7 @@ function bootstrap() {
   initLiveView({
     onOpenSheet: (corr, initialEstado) => openSheet(corr, initialEstado),
     onOpenTicket: (corr) => {
-      if (openTicketFor(corr)) {
-        navigateTo('ticket');
-        showToast('Ticket listo', 'ticket');
-      }
+      openTicketFor(corr);
     },
     onGoToTickets: () => navigateTo('ticket'),
   });
@@ -129,12 +165,12 @@ function bootstrap() {
     onEventRegistered: (normalizedRecord) => {
       renderLiveList();
       renderAutoInbox();
-      populateTicketSelect();
+      renderTicketTable();
       populateOlts(store.rows);
       updateExportSummary();
       sync(true);
       navigateTo('ticket');
-      showDirectTicket(formatTicketText(normalizedRecord));
+      showDirectTicket(formatTicketText(normalizedRecord), normalizedRecord);
     },
     onConfigSaved: () => sync(true),
   });
@@ -147,7 +183,7 @@ function bootstrap() {
     onSaved: () => {
       renderLiveList();
       renderAutoInbox();
-      populateTicketSelect();
+      renderTicketTable();
       populateOlts(store.rows);
       updateExportSummary();
       sync(true);
@@ -156,7 +192,7 @@ function bootstrap() {
 
   renderAutoInbox();
   renderLiveList();
-  populateTicketSelect();
+  renderTicketTable();
   populateOlts(store.rows);
   fillDefaultDateTime();
   handleEstadoChange();

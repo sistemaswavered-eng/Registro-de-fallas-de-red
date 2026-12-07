@@ -7,18 +7,18 @@ import {
 import {
   buildSignature,
   consolidateEvents,
+  getLocalDateKey,
+  isDateGroupExpanded,
   mergeRecords,
   normalizeRecord,
   recordKey,
 } from '../domain/records.js';
 import {
   loadAtomicUrl,
-  loadCollapsedGroups,
   loadFeedUrl,
   loadInbox,
   loadRows,
   saveAtomicUrl,
-  saveCollapsedGroups,
   saveFeedUrl,
   saveInbox,
   saveRows,
@@ -38,7 +38,8 @@ export const store = {
   filtro: '',
   selCorr: null,
   editCorr: null,
-  cerradosCol: new Set(loadCollapsedGroups()),
+  openClosedGroups: new Set(),
+  closedTodayGroups: new Set(),
   lastSig: buildSignature(initialRows),
   maxGrupos: INITIAL_CLOSED_GROUPS,
 };
@@ -92,13 +93,22 @@ export function pushInboxEntry(id, texto) {
   saveInbox(store.bandeja);
 }
 
-export function toggleCollapsedGroup(fecha) {
-  if (store.cerradosCol.has(fecha)) {
-    store.cerradosCol.delete(fecha);
+export function isDateGroupOpen(dateKey, today = getLocalDateKey()) {
+  return isDateGroupExpanded(dateKey, {
+    today,
+    openDates: store.openClosedGroups,
+    closedDates: store.closedTodayGroups,
+  });
+}
+
+export function toggleDateGroup(dateKey, today = getLocalDateKey()) {
+  const targetSet =
+    dateKey === today ? store.closedTodayGroups : store.openClosedGroups;
+  if (targetSet.has(dateKey)) {
+    targetSet.delete(dateKey);
   } else {
-    store.cerradosCol.add(fecha);
+    targetSet.add(dateKey);
   }
-  saveCollapsedGroups([...store.cerradosCol]);
 }
 
 export function expandMoreGroups() {

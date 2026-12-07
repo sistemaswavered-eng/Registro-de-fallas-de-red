@@ -197,3 +197,155 @@ export function computeEventStats(consolidated, nowDate = new Date()) {
     finalizadosHoy,
   };
 }
+
+/**
+ * Formats a Date into local YYYY-MM-DD key.
+ */
+export function getLocalDateKey(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Determines whether a finalized date group should render expanded (today open by default; other days collapsed by default).
+ */
+export function isDateGroupExpanded(
+  dateKey,
+  { today = getLocalDateKey(), openDates = new Set(), closedDates = new Set() } = {}
+) {
+  if (dateKey === today) {
+    return !closedDates.has(dateKey);
+  }
+  return openDates.has(dateKey);
+}
+
+/**
+ * Filters consolidated events by search text across key fields for ticket selection.
+ */
+export function filterTicketEvents(events, query = '') {
+  const normalized = (query || '').trim().toLowerCase();
+  if (!normalized) {
+    return [...events];
+  }
+  return events.filter((ev) =>
+    [
+      ev.id,
+      ev.tipoFalla,
+      ev.olt,
+      ev.ticket,
+      ev.estado,
+      ev.fecha,
+      ev.observacion,
+    ]
+      .filter(Boolean)
+      .some((field) => String(field).toLowerCase().includes(normalized))
+  );
+}
+
+/**
+ * Sorts events newest-first and applies status, period, and search query filters for ticket selection.
+ */
+export function prepareTicketEvents(
+  events,
+  { query = '', status = '', period = '', nowDate = new Date() } = {}
+) {
+  const startOfDay = (d) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const todayStart = startOfDay(nowDate);
+  const sevenDaysAgo = todayStart - 6 * 86400000;
+
+  let list = filterTicketEvents(events, query);
+
+  if (status === 'ACTIVOS') {
+    list = list.filter((ev) => ev.estado !== 'FINALIZACION');
+  } else if (status) {
+    list = list.filter((ev) => ev.estado === status);
+  }
+
+  if (period === 'today' || period === '7d') {
+    const minDay = period === 'today' ? todayStart : sevenDaysAgo;
+    list = list.filter((ev) => {
+      const parsed = new Date(ev.timestamp);
+      if (Number.isNaN(parsed.getTime())) return false;
+      const dayTime = startOfDay(parsed);
+      return dayTime >= minDay && dayTime <= todayStart;
+    });
+  }
+
+  return [...list].sort((a, b) => {
+    const tA = new Date(a.timestamp).getTime();
+    const tB = new Date(b.timestamp).getTime();
+    const validA = !Number.isNaN(tA);
+    const validB = !Number.isNaN(tB);
+    if (validA && validB && tB !== tA) {
+      return tB - tA;
+    }
+    if (validA !== validB) {
+      return validB ? 1 : -1;
+    }
+    return (parseInt(b.corr, 10) || 0) - (parseInt(a.corr, 10) || 0);
+  });
+}
+
+function isDateOnDay(value, dayKey) {
+  if (!value) return false;
+  const str = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+    return str === dayKey;
+  }
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) {
+    return false;
+  }
+  return getLocalDateKey(parsed) === dayKey;
+}
+
+/**
+ * Collects candidate events for "Cierre de jornada": all currently active events plus all events
+ * created, updated, or finalized on the target local day, sorted active-first and newest-first.
+ */
+export function getCierreCandidateEvents({
+  rows = [],
+  consolidated = null,
+  nowDate = new Date(),
+} = {}) {
+  const today = getLocalDateKey(nowDate);
+  const events = Array.isArray(consolidated) ? consolidated : consolidateEvents(rows);
+
+  const todayCorrs = new Set();
+  (rows || []).forEach((row) => {
+    const parts = (row.id || '').split('-');
+    const corr = parts.length === 3 ? parts[2] : row.id;
+    if (corr && (isDateOnDay(row.timestamp, today) || isDateOnDay(row.fecha, today))) {
+      todayCorrs.add(corr);
+    }
+  });
+
+  const candidates = events.filter((ev) => {
+    if (ev.estado !== 'FINALIZACION') return true;
+    if (todayCorrs.has(ev.corr)) return true;
+    if (isDateOnDay(ev.fecha, today)) return true;
+    if (ev.timestamp && !Number.isNaN(new Date(ev.timestamp).getTime())) {
+      return isDateOnDay(ev.timestamp, today);
+    }
+    return isDateOnDay(ev.fechaFinal, today);
+  });
+
+  return [...candidates].sort((a, b) => {
+    const aActive = a.estado !== 'FINALIZACION';
+    const bActive = b.estado !== 'FINALIZACION';
+    if (aActive !== bActive) {
+      return aActive ? -1 : 1;
+    }
+    const tA = new Date(a.timestamp).getTime();
+    const tB = new Date(b.timestamp).getTime();
+    const validA = !Number.isNaN(tA);
+    const validB = !Number.isNaN(tB);
+    if (validA && validB && tB !== tA) {
+      return tB - tA;
+    }
+    if (validA !== validB) {
+      return validB ? 1 : -1;
+    }
+    return (parseInt(b.corr, 10) || 0) - (parseInt(a.corr, 10) || 0);
+  });
+}

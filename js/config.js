@@ -1,4 +1,4 @@
-export const APP_VERSION = '25';
+export const APP_VERSION = '33';
 export const STORAGE_KEY = 'nocMovil';
 
 export const DEFAULT_FEED =

@@ -1,13 +1,72 @@
 import { escapeHtml, formatCierreReport } from '../domain/formatters.js';
+import { getCierreCandidateEvents, getStatusClass } from '../domain/records.js';
 import { sendEventPayload } from '../services/api.js';
 import { getConsolidated, store } from '../state/store.js';
 import { $, copyText, openMailto, showToast } from './dom.js';
+
+let currentCandidates = [];
+
+function renderCierreItem(r, checked) {
+  const statusClass = getStatusClass(r.estado);
+  const ticketLabel = r.ticket ? ` · ${escapeHtml(r.ticket)}` : '';
+  return `<label class="ev-item"><input type="checkbox" value="${escapeHtml(r.corr)}" data-estado="${escapeHtml(r.estado)}"${checked ? ' checked' : ''}><span class="ev-item-body"><b>${escapeHtml(r.id)}</b> · <span class="ev-status ${statusClass}">${escapeHtml(r.estado)}</span> · ${escapeHtml(r.tipoFalla)} en ${escapeHtml(r.olt)}${ticketLabel}</span></label>`;
+}
+
+function renderCierreEventList({ preserveSelection = false } = {}) {
+  const previousSelection = new Map();
+  if (preserveSelection) {
+    document.querySelectorAll('#cList input[type="checkbox"]').forEach((el) => {
+      previousSelection.set(el.value, el.checked);
+    });
+  }
+
+  currentCandidates = getCierreCandidateEvents({
+    rows: store.rows,
+    consolidated: getConsolidated(),
+    nowDate: new Date(),
+  });
+
+  if (!currentCandidates.length) {
+    $('cList').innerHTML =
+      '<div class="empty">No hay eventos activos ni con actividad registrada hoy.</div>';
+    renderCierrePreview();
+    return;
+  }
+
+  const active = currentCandidates.filter((r) => r.estado !== 'FINALIZACION');
+  const finalized = currentCandidates.filter((r) => r.estado === 'FINALIZACION');
+
+  const isChecked = (corr) =>
+    preserveSelection && previousSelection.has(corr)
+      ? previousSelection.get(corr)
+      : true;
+
+  const sections = [];
+  if (active.length) {
+    sections.push(
+      `<div class="ev-group-label">Activos / pendientes (${active.length})</div>${active
+        .map((r) => renderCierreItem(r, isChecked(r.corr)))
+        .join('')}`
+    );
+  }
+  if (finalized.length) {
+    sections.push(
+      `<div class="ev-group-label">Finalizados hoy (${finalized.length})</div>${finalized
+        .map((r) => renderCierreItem(r, isChecked(r.corr)))
+        .join('')}`
+    );
+  }
+
+  $('cList').innerHTML = sections.join('');
+  renderCierrePreview();
+}
 
 export function renderCierrePreview() {
   const selectedIds = new Set(
     Array.from(document.querySelectorAll('#cList input:checked')).map((el) => el.value)
   );
-  const selectedEvents = getConsolidated().filter((r) => selectedIds.has(r.corr));
+  const pool = currentCandidates.length ? currentCandidates : getConsolidated();
+  const selectedEvents = pool.filter((r) => selectedIds.has(r.corr));
 
   $('cPrev').textContent = formatCierreReport({
     turno: $('cTurno').value,
@@ -26,16 +85,17 @@ export function prepareCierre() {
   $('cHora').value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
   $('cAna').value = $('nAna').value || '';
 
-  const active = getConsolidated().filter((r) => r.estado !== 'FINALIZACION');
-  $('cList').innerHTML = active.length
-    ? active
-        .map(
-          (r) =>
-            `<label class="ev-item"><input type="checkbox" value="${escapeHtml(r.corr)}" checked><span><b>${escapeHtml(r.id)}</b> · ${escapeHtml(r.estado)} · ${escapeHtml(r.tipoFalla)} en ${escapeHtml(r.olt)}</span></label>`
-        )
-        .join('')
-    : '<div class="empty">No hay eventos activos pendientes por finalizar.</div>';
+  renderCierreEventList({ preserveSelection: false });
+}
 
+export function refreshCierreEvents() {
+  renderCierreEventList({ preserveSelection: true });
+}
+
+function setCierreSelection(predicate) {
+  document.querySelectorAll('#cList input[type="checkbox"]').forEach((el) => {
+    el.checked = predicate(el);
+  });
   renderCierrePreview();
 }
 
@@ -51,6 +111,12 @@ export function initCierreView() {
       renderCierrePreview();
     }
   });
+
+  $('btnCierreAll').addEventListener('click', () => setCierreSelection(() => true));
+  $('btnCierreActive').addEventListener('click', () =>
+    setCierreSelection((el) => el.dataset.estado !== 'FINALIZACION')
+  );
+  $('btnCierreNone').addEventListener('click', () => setCierreSelection(() => false));
 
   $('btnGuardarCierre').addEventListener('click', async () => {
     renderCierrePreview();

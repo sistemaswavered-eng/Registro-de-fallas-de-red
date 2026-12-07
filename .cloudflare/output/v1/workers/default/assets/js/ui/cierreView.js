@@ -1,0 +1,142 @@
+import { escapeHtml, formatCierreReport } from '../domain/formatters.js';
+import { getCierreCandidateEvents, getStatusClass } from '../domain/records.js';
+import { sendEventPayload } from '../services/api.js';
+import { getConsolidated, store } from '../state/store.js';
+import { $, copyText, openMailto, showToast } from './dom.js';
+
+let currentCandidates = [];
+
+function renderCierreItem(r, checked) {
+  const statusClass = getStatusClass(r.estado);
+  const ticketLabel = r.ticket ? ` · ${escapeHtml(r.ticket)}` : '';
+  return `<label class="ev-item"><input type="checkbox" value="${escapeHtml(r.corr)}" data-estado="${escapeHtml(r.estado)}"${checked ? ' checked' : ''}><span class="ev-item-body"><b>${escapeHtml(r.id)}</b> · <span class="ev-status ${statusClass}">${escapeHtml(r.estado)}</span> · ${escapeHtml(r.tipoFalla)} en ${escapeHtml(r.olt)}${ticketLabel}</span></label>`;
+}
+
+function renderCierreEventList({ preserveSelection = false } = {}) {
+  const previousSelection = new Map();
+  if (preserveSelection) {
+    document.querySelectorAll('#cList input[type="checkbox"]').forEach((el) => {
+      previousSelection.set(el.value, el.checked);
+    });
+  }
+
+  currentCandidates = getCierreCandidateEvents({
+    rows: store.rows,
+    consolidated: getConsolidated(),
+    nowDate: new Date(),
+  });
+
+  if (!currentCandidates.length) {
+    $('cList').innerHTML =
+      '<div class="empty">No hay eventos activos ni con actividad registrada hoy.</div>';
+    renderCierrePreview();
+    return;
+  }
+
+  const active = currentCandidates.filter((r) => r.estado !== 'FINALIZACION');
+  const finalized = currentCandidates.filter((r) => r.estado === 'FINALIZACION');
+
+  const isChecked = (corr) =>
+    preserveSelection && previousSelection.has(corr)
+      ? previousSelection.get(corr)
+      : true;
+
+  const sections = [];
+  if (active.length) {
+    sections.push(
+      `<div class="ev-group-label">Activos / pendientes (${active.length})</div>${active
+        .map((r) => renderCierreItem(r, isChecked(r.corr)))
+        .join('')}`
+    );
+  }
+  if (finalized.length) {
+    sections.push(
+      `<div class="ev-group-label">Finalizados hoy (${finalized.length})</div>${finalized
+        .map((r) => renderCierreItem(r, isChecked(r.corr)))
+        .join('')}`
+    );
+  }
+
+  $('cList').innerHTML = sections.join('');
+  renderCierrePreview();
+}
+
+export function renderCierrePreview() {
+  const selectedIds = new Set(
+    Array.from(document.querySelectorAll('#cList input:checked')).map((el) => el.value)
+  );
+  const pool = currentCandidates.length ? currentCandidates : getConsolidated();
+  const selectedEvents = pool.filter((r) => selectedIds.has(r.corr));
+
+  $('cPrev').textContent = formatCierreReport({
+    turno: $('cTurno').value,
+    fecha: $('cFecha').value,
+    hora: $('cHora').value,
+    proveedor: $('cProv').value,
+    antenas: $('cAnt').value,
+    adicional: $('cAdd').value,
+    eventos: selectedEvents,
+  });
+}
+
+export function prepareCierre() {
+  const now = new Date();
+  $('cFecha').value = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+  $('cHora').value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+  $('cAna').value = $('nAna').value || '';
+
+  renderCierreEventList({ preserveSelection: false });
+}
+
+export function refreshCierreEvents() {
+  renderCierreEventList({ preserveSelection: true });
+}
+
+function setCierreSelection(predicate) {
+  document.querySelectorAll('#cList input[type="checkbox"]').forEach((el) => {
+    el.checked = predicate(el);
+  });
+  renderCierrePreview();
+}
+
+export function initCierreView() {
+  ['cTurno', 'cFecha', 'cHora', 'cAna', 'cProv', 'cAnt', 'cAdd'].forEach((id) => {
+    const el = $(id);
+    el.addEventListener('input', renderCierrePreview);
+    el.addEventListener('change', renderCierrePreview);
+  });
+
+  $('cList').addEventListener('change', (event) => {
+    if (event.target.matches('input[type="checkbox"]')) {
+      renderCierrePreview();
+    }
+  });
+
+  $('btnCierreAll').addEventListener('click', () => setCierreSelection(() => true));
+  $('btnCierreActive').addEventListener('click', () =>
+    setCierreSelection((el) => el.dataset.estado !== 'FINALIZACION')
+  );
+  $('btnCierreNone').addEventListener('click', () => setCierreSelection(() => false));
+
+  $('btnGuardarCierre').addEventListener('click', async () => {
+    renderCierrePreview();
+    await sendEventPayload(store.feedUrl, {
+      action: 'cierre_jornada',
+      archivoDestino: 'Reportes_de_cierre_de_jornadas',
+      turno: $('cTurno').value,
+      fecha: $('cFecha').value,
+      hora: $('cHora').value,
+      analista: $('cAna').value,
+      mensajeCompleto: $('cPrev').textContent,
+    });
+    showToast('Reporte de cierre guardado en Drive', 'cloud-check');
+  });
+
+  $('btnCopiarCierre').addEventListener('click', () => {
+    copyText($('cPrev').textContent);
+  });
+
+  $('btnCorreoCierre').addEventListener('click', () => {
+    openMailto('REPORTE DE CIERRE DE JORNADA', $('cPrev').textContent);
+  });
+}

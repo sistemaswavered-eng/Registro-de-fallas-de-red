@@ -1,12 +1,13 @@
 import { NEW_CARD_HIGHLIGHT_MS } from '../config.js';
-import { escapeHtml, formatFriendlyDate, getInitials } from '../domain/formatters.js';
-import { computeEventStats, getStatusClass } from '../domain/records.js';
+import { escapeHtml, formatFriendlyDate } from '../domain/formatters.js';
+import { computeEventStats, getLocalDateKey, getStatusClass } from '../domain/records.js';
 import {
   expandMoreGroups,
   getConsolidated,
+  isDateGroupOpen,
   setFilter,
   store,
-  toggleCollapsedGroup,
+  toggleDateGroup,
 } from '../state/store.js';
 import { $ } from './dom.js';
 import { renderIcon } from './icons.js';
@@ -31,18 +32,24 @@ function renderTableHeader() {
     <span>Equipo / HUB</span>
     <span>Estado</span>
     <span>Actualizado</span>
-    <span>Analista</span>
     <span>Acciones</span>
   </div>`;
+}
+
+function renderReportMeta(r) {
+  const parts = [];
+  if (r.ticket) parts.push(`<span>Ticket: ${escapeHtml(r.ticket)}</span>`);
+  if (Number(r.usuarios) > 0) parts.push(`<span>Usuarios: ${escapeHtml(r.usuarios)}</span>`);
+  if (r.tiempoAfectacion) parts.push(`<span>T. afectación: ${escapeHtml(r.tiempoAfectacion)}</span>`);
+  parts.push(`<span>${r.n} reg.</span>`);
+  return parts.join('');
 }
 
 function renderReportRow(r) {
   const statusClass = getStatusClass(r.estado);
   const isNew = Date.now() - new Date(r.timestamp) < NEW_CARD_HIGHLIGHT_MS;
   const corrAttr = escapeHtml(r.corr);
-  const initials = escapeHtml(getInitials(r.analista));
   const friendlyTime = escapeHtml(formatFriendlyDate(r.timestamp));
-  const analystTitle = escapeHtml(r.analista || 'Sin analista');
 
   const finalizeBtn =
     r.estado !== 'FINALIZACION'
@@ -58,12 +65,7 @@ function renderReportRow(r) {
           <span class="report-title">${escapeHtml(r.tipoFalla)}</span>
           ${r.dup ? '<span class="badge dup">Revisa ID</span>' : ''}
         </div>
-        <div class="report-sub">
-          <span>Ticket: ${escapeHtml(r.ticket || '—')}</span>
-          <span>Usuarios: ${escapeHtml(r.usuarios || 0)}</span>
-          <span>T. afectación: ${escapeHtml(r.tiempoAfectacion || '—')}</span>
-          <span>${r.n} reg.</span>
-        </div>
+        <div class="report-sub">${renderReportMeta(r)}</div>
       </div>
     </div>
     <div class="report-node" title="${escapeHtml(r.olt)}">${escapeHtml(r.olt || '—')}</div>
@@ -74,9 +76,6 @@ function renderReportRow(r) {
       </span>
     </div>
     <div class="report-date">${friendlyTime}</div>
-    <div>
-      <span class="avatar-circle" title="${analystTitle}">${initials}</span>
-    </div>
     <div class="row-actions">
       <button type="button" class="btn-action btn-update" data-action="update" data-corr="${corrAttr}">${renderIcon('edit', 'icon-xs')}Actualizar</button>
       ${finalizeBtn}
@@ -109,10 +108,7 @@ function renderKpiCards(stats) {
       icon: 'clipboard-list',
       dark: false,
       value: stats.active,
-      label: 'Eventos activos',
-      foot: stats.active
-        ? `${stats.active} requieren seguimiento`
-        : 'Sin eventos activos',
+      label: 'Activos',
     },
     {
       filter: 'INICIO',
@@ -120,7 +116,6 @@ function renderKpiCards(stats) {
       dark: false,
       value: stats.inicio,
       label: 'Iniciados',
-      foot: stats.inicio ? 'Pendientes de actualización' : 'Al día',
     },
     {
       filter: 'ACTUALIZACION',
@@ -128,7 +123,6 @@ function renderKpiCards(stats) {
       dark: true,
       value: stats.seguimiento,
       label: 'En seguimiento',
-      foot: `${stats.actualizacion} actualizados · ${stats.monitoreo} monitoreo`,
     },
     {
       filter: 'FINALIZACION',
@@ -136,7 +130,6 @@ function renderKpiCards(stats) {
       dark: false,
       value: stats.finalizacion,
       label: 'Finalizados',
-      foot: `${stats.finalizadosHoy} resuelto(s) hoy`,
     },
   ];
 
@@ -150,7 +143,6 @@ function renderKpiCards(stats) {
         </div>
         <div class="kpi-value">${card.value}</div>
         <div class="kpi-label">${escapeHtml(card.label)}</div>
-        <div class="kpi-foot">${escapeHtml(card.foot)}</div>
       </button>`;
     })
     .join('');
@@ -184,7 +176,7 @@ export function renderLiveList() {
 
   const subtitle = $('listSubtitle');
   if (subtitle) {
-    subtitle.textContent = `${filtered.length} de ${allConsolidated.length} reporte(s) en total`;
+    subtitle.textContent = `${filtered.length} de ${allConsolidated.length}`;
   }
 
   let html = '';
@@ -201,6 +193,7 @@ export function renderLiveList() {
   }
 
   if (closed.length) {
+    const today = getLocalDateKey();
     const groups = {};
     closed.forEach((r) => {
       const dateKey = r.fechaFinal || 'Sin fecha de finalización';
@@ -211,14 +204,15 @@ export function renderLiveList() {
     html += `<div class="report-section-label"><span>Eventos finalizados</span><span>${closed.length}</span></div>`;
     dates.slice(0, store.maxGrupos).forEach((dateKey) => {
       const items = groups[dateKey].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-      const collapsed = store.cerradosCol.has(dateKey);
+      const isOpen = isDateGroupOpen(dateKey, today);
       const safeDate = escapeHtml(dateKey);
+      const dayLabel = dateKey === today ? `Hoy (${safeDate})` : safeDate;
       html += `<div class="grp">
         <div class="grp-head" data-action="toggle-group" data-date="${safeDate}">
-          <span class="grp-title">${renderIcon('calendar', 'icon-sm')}<span>${safeDate} — ${items.length} evento(s) finalizado(s)</span></span>
-          <span class="arr">${renderIcon(collapsed ? 'chevron-right' : 'chevron-down', 'icon-sm')}</span>
+          <span class="grp-title">${renderIcon('calendar', 'icon-sm')}<span>${dayLabel} · ${items.length} finalizado(s)</span></span>
+          <span class="arr">${renderIcon(isOpen ? 'chevron-down' : 'chevron-right', 'icon-sm')}</span>
         </div>
-        <div class="${collapsed ? 'is-hidden' : ''}">${collapsed ? '' : items.map(renderReportRow).join('')}</div>
+        <div class="${isOpen ? '' : 'is-hidden'}">${isOpen ? items.map(renderReportRow).join('') : ''}</div>
       </div>`;
     });
 
@@ -228,9 +222,9 @@ export function renderLiveList() {
   }
 
   if (!filtered.length) {
-    html = '<div class="empty">Sin eventos para mostrar con los filtros actuales.</div>';
+    html = '<div class="empty">Sin eventos para mostrar.</div>';
   } else {
-    html += `<div class="panel-footer"><span>Mostrando <b>${filtered.length}</b> de <b>${allConsolidated.length}</b> reporte(s)</span><span>Actualización automática cada 8 s</span></div>`;
+    html += `<div class="panel-footer"><span>Mostrando <b>${filtered.length}</b> de <b>${allConsolidated.length}</b></span></div>`;
   }
 
   $('list').innerHTML = html;
@@ -287,7 +281,7 @@ export function initLiveView({ onOpenSheet, onOpenTicket, onGoToTickets }) {
     else if (action === 'finalize') onOpenSheet(corr, 'FINALIZACION');
     else if (action === 'ticket') onOpenTicket(corr);
     else if (action === 'toggle-group') {
-      toggleCollapsedGroup(date);
+      toggleDateGroup(date, getLocalDateKey());
       renderLiveList();
     } else if (action === 'more-groups') {
       expandMoreGroups();
