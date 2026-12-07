@@ -1,6 +1,6 @@
 import { formatTicketText } from '../domain/formatters.js';
 import { calculateDuration, getNextCorrelativo } from '../domain/records.js';
-import { sendEventPayload } from '../services/api.js';
+import { resolveNewEventId, sendEventPayload } from '../services/api.js';
 import {
   addLocalRecord,
   getConsolidated,
@@ -49,7 +49,11 @@ export function handleEstadoChange() {
   }
 }
 
+let isSubmitting = false;
+
 async function handleRegister(onEventRegistered) {
+  if (isSubmitting) return;
+
   const est = $('estado').value;
   if (!est) {
     showToast('Selecciona el estado del evento', 'alert-triangle');
@@ -62,71 +66,85 @@ async function handleRegister(onEventRegistered) {
     return;
   }
 
-  let id = $('idEvento').value.trim();
-  let corr;
+  const btn = $('btnRegistrar');
+  isSubmitting = true;
+  if (btn) btn.disabled = true;
 
-  if (est === 'INICIO' || !id) {
-    corr = getNextCorrelativo(store.rows);
-    id = `EV-I-${corr}`;
-  } else {
-    const parts = id.split('-');
-    corr = parts.length === 3 ? parts[2] : getNextCorrelativo(store.rows);
-    id = `EV-${est === 'FINALIZACION' ? 'F' : 'A'}-${corr}`;
-    const base = getConsolidated().find((x) => x.corr === corr);
-    if (base) {
-      $('fecha').value = base.fecha;
-      $('hora').value = base.hora;
-      $('cat').value = base.tipoFalla;
-      $('ticket').value = base.ticket || '';
-      $('usu').value = base.usuarios || '';
-      $('tarjeta').value = base.tarjeta || '';
-      $('pon').value = base.pon || '';
-      $('cajaNap').value = base.cajaNap || '';
-      $('coord').value = base.coordenadasNap || '';
+  try {
+    let id = $('idEvento').value.trim();
+    let corr;
+
+    if (est === 'INICIO' || !id) {
+      const allocated = await resolveNewEventId({
+        atomicUrl: store.atomicUrl,
+        feedUrl: store.feedUrl,
+        rows: store.rows,
+      });
+      corr = allocated.corr;
+      id = allocated.id;
+    } else {
+      const parts = id.split('-');
+      corr = parts.length === 3 ? parts[2] : getNextCorrelativo(store.rows);
+      id = `EV-${est === 'FINALIZACION' ? 'F' : 'A'}-${corr}`;
+      const base = getConsolidated().find((x) => x.corr === corr);
+      if (base) {
+        $('fecha').value = base.fecha;
+        $('hora').value = base.hora;
+        $('cat').value = base.tipoFalla;
+        $('ticket').value = base.ticket || '';
+        $('usu').value = base.usuarios || '';
+        $('tarjeta').value = base.tarjeta || '';
+        $('pon').value = base.pon || '';
+        $('cajaNap').value = base.cajaNap || '';
+        $('coord').value = base.coordenadasNap || '';
+      }
     }
+
+    const payload = {
+      id,
+      estado: est,
+      analista: $('nAna').value,
+      fecha: $('fecha').value,
+      hora: $('hora').value,
+      horaAccion: est !== 'INICIO' ? $('horaAcc').value : '',
+      tipoFalla: $('cat').value,
+      olt,
+      origen: $('origen').value,
+      tarjeta: $('tarjeta').value,
+      pon: $('pon').value,
+      cajaNap: $('cajaNap').value,
+      coordenadasNap: $('coord').value,
+      usuarios: $('usu').value,
+      ticket: $('ticket').value,
+      tiempoAfectacion: est !== 'INICIO' ? $('tiempoAfectacion').value : '',
+      observacion: $('obs').value,
+      acciones: est !== 'INICIO' ? $('acciones').value : '',
+      timestamp: new Date().toISOString(),
+      tipoRegistro: est,
+    };
+
+    markOwnRecord(payload);
+    await sendEventPayload(store.feedUrl, payload);
+
+    const normalized = addLocalRecord(payload);
+    pushInboxEntry(id, formatTicketText(normalized));
+
+    $('idEvento').value = '';
+    $('obs').value = '';
+    $('acciones').value = '';
+    $('ticket').value = '';
+    $('horaAcc').value = '';
+    $('tiempoAfectacion').value = '';
+    fillDefaultDateTime();
+    resetMultiselect();
+    handleEstadoChange();
+
+    showToast(`${id} registrado`, 'check-circle');
+    onEventRegistered(normalized);
+  } finally {
+    isSubmitting = false;
+    if (btn) btn.disabled = false;
   }
-
-  const payload = {
-    id,
-    estado: est,
-    analista: $('nAna').value,
-    fecha: $('fecha').value,
-    hora: $('hora').value,
-    horaAccion: est !== 'INICIO' ? $('horaAcc').value : '',
-    tipoFalla: $('cat').value,
-    olt,
-    origen: $('origen').value,
-    tarjeta: $('tarjeta').value,
-    pon: $('pon').value,
-    cajaNap: $('cajaNap').value,
-    coordenadasNap: $('coord').value,
-    usuarios: $('usu').value,
-    ticket: $('ticket').value,
-    tiempoAfectacion: est !== 'INICIO' ? $('tiempoAfectacion').value : '',
-    observacion: $('obs').value,
-    acciones: est !== 'INICIO' ? $('acciones').value : '',
-    timestamp: new Date().toISOString(),
-    tipoRegistro: est,
-  };
-
-  markOwnRecord(payload);
-  await sendEventPayload(store.feedUrl, payload);
-
-  const normalized = addLocalRecord(payload);
-  pushInboxEntry(id, formatTicketText(normalized));
-
-  $('idEvento').value = '';
-  $('obs').value = '';
-  $('acciones').value = '';
-  $('ticket').value = '';
-  $('horaAcc').value = '';
-  $('tiempoAfectacion').value = '';
-  fillDefaultDateTime();
-  resetMultiselect();
-  handleEstadoChange();
-
-  showToast(`${id} registrado`, 'check-circle');
-  onEventRegistered(normalized);
 }
 
 export function initRegisterView({ onEventRegistered, onConfigSaved }) {

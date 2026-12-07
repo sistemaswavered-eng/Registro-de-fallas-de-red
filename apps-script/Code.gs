@@ -49,7 +49,71 @@ function getOrCreateSheet(ss, name, headers) {
   return sheet;
 }
 
-function doGet() {
+const LAST_CORR_PROP = 'LAST_CORR';
+
+function extractCorrNumber(id) {
+  const parts = String(id || '').split('-');
+  if (parts.length !== 3) return 0;
+  const num = parseInt(parts[2], 10);
+  return isNaN(num) || num <= 0 ? 0 : num;
+}
+
+function getMaxCorrInSheet(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  const ids = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+  let max = 0;
+  for (let i = 0; i < ids.length; i += 1) {
+    const num = extractCorrNumber(ids[i][0]);
+    if (num > max) max = num;
+  }
+  return max;
+}
+
+function hasInicioForCorr(sheet, corrNum) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2 || corrNum <= 0) return false;
+  const data = sheet.getRange(2, 1, lastRow - 1, 2).getDisplayValues();
+  for (let i = 0; i < data.length; i += 1) {
+    if (extractCorrNumber(data[i][0]) === corrNum && data[i][1] === 'INICIO') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function syncLastCorrProperty(corrNum) {
+  const props = PropertiesService.getScriptProperties();
+  const stored = parseInt(props.getProperty(LAST_CORR_PROP) || '0', 10) || 0;
+  if (corrNum > stored) {
+    props.setProperty(LAST_CORR_PROP, String(corrNum));
+  }
+}
+
+function allocateNextCorrelativo(sheet) {
+  const props = PropertiesService.getScriptProperties();
+  const stored = parseInt(props.getProperty(LAST_CORR_PROP) || '0', 10) || 0;
+  const sheetMax = getMaxCorrInSheet(sheet);
+  const nextNum = Math.max(stored, sheetMax) + 1;
+  props.setProperty(LAST_CORR_PROP, String(nextNum));
+  return ('0000000' + String(nextNum)).slice(-7);
+}
+
+function doGet(e) {
+  const action = (e && e.parameter && e.parameter.action) || '';
+  if (action === 'next_id') {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(15000);
+    try {
+      const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+      const eventsSheet = getOrCreateSheet(ss, EVENTS_SHEET_NAME, EVENTS_HEADERS);
+      const corr = allocateNextCorrelativo(eventsSheet);
+      return jsonResponse({ ok: true, corr: corr, id: 'EV-I-' + corr });
+    } finally {
+      lock.releaseLock();
+    }
+  }
+
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   const sheet = getOrCreateSheet(ss, EVENTS_SHEET_NAME, EVENTS_HEADERS);
   const values = sheet.getDataRange().getDisplayValues();
@@ -114,9 +178,24 @@ function doPost(e) {
     }
 
     const eventsSheet = getOrCreateSheet(ss, EVENTS_SHEET_NAME, EVENTS_HEADERS);
+    let finalId = p.id || '';
+    const isInicio = p.estado === 'INICIO' || p.tipoRegistro === 'INICIO';
+    const incomingCorr = extractCorrNumber(finalId);
+
+    if (isInicio) {
+      if (!incomingCorr || hasInicioForCorr(eventsSheet, incomingCorr)) {
+        const safeCorr = allocateNextCorrelativo(eventsSheet);
+        finalId = 'EV-I-' + safeCorr;
+      } else {
+        syncLastCorrProperty(incomingCorr);
+      }
+    } else if (incomingCorr > 0) {
+      syncLastCorrProperty(incomingCorr);
+    }
+
     const nextRow = Math.max(eventsSheet.getLastRow() + 1, 2);
     const eventRow = [
-      p.id || '',
+      finalId,
       p.estado || '',
       p.analista || '',
       p.fecha || '',
@@ -142,7 +221,7 @@ function doPost(e) {
       .setNumberFormat('@')
       .setValues([eventRow]);
 
-    return jsonResponse({ ok: true, id: p.id || '' });
+    return jsonResponse({ ok: true, id: finalId });
   } finally {
     lock.releaseLock();
   }

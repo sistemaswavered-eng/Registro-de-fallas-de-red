@@ -1,7 +1,12 @@
 import { OLT_GROUPS } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
+import { joinOltSelection, matchesOltSearch } from '../domain/olt.js';
 import { $ } from './dom.js';
 import { renderIcon } from './icons.js';
+
+function getCheckedOlts() {
+  return Array.from(document.querySelectorAll('#msOpts input:checked')).map((cb) => cb.value);
+}
 
 function updateChips() {
   const selected = Array.from(document.querySelectorAll('#msOpts input:checked')).map(
@@ -24,11 +29,13 @@ function updateChips() {
 }
 
 function filterOptions(queryText) {
-  const query = queryText.toLowerCase().trim();
+  let visibleOptions = 0;
   document.querySelectorAll('#msOpts .ms-opt').forEach((opt) => {
-    const match = query === '' || (opt.dataset.txt || '').includes(query);
+    const match = matchesOltSearch(opt.dataset.txt || '', queryText);
     opt.classList.toggle('hide', !match);
+    if (match) visibleOptions += 1;
   });
+  $('msEmpty').classList.toggle('is-hidden', visibleOptions > 0);
 
   document.querySelectorAll('#msOpts .ms-group').forEach((groupEl) => {
     let sibling = groupEl.nextElementSibling;
@@ -70,23 +77,20 @@ export function populateOlts(rows) {
     })
     .join('');
 
+  filterOptions($('msSearch')?.value || '');
   updateChips();
 }
 
 export function getSelectedOlts() {
-  const checked = Array.from(document.querySelectorAll('#msOpts input:checked')).map(
-    (cb) => cb.value
-  );
-  const other = $('nOltOtro').value.trim();
-  return checked.concat(other ? [other] : []).join(' / ');
+  return joinOltSelection(getCheckedOlts());
 }
 
 export function resetMultiselect() {
   document.querySelectorAll('#msOpts input').forEach((cb) => {
     cb.checked = false;
   });
-  $('nOltOtro').value = '';
-  $('nOltOtro').classList.add('is-hidden');
+  $('msSearch').value = '';
+  filterOptions('');
   updateChips();
 }
 
@@ -96,11 +100,13 @@ export function initMultiselect() {
   const search = $('msSearch');
   const opts = $('msOpts');
   const chips = $('msChips');
-  const btnOtro = $('btnOtroEquipo');
 
   trigger.addEventListener('click', (event) => {
     event.stopPropagation();
     ms.classList.toggle('open');
+    if (ms.classList.contains('open')) {
+      search.focus();
+    }
   });
 
   document.addEventListener('click', (event) => {
@@ -129,15 +135,6 @@ export function initMultiselect() {
     if (cb) {
       cb.checked = false;
       updateChips();
-    }
-  });
-
-  btnOtro.addEventListener('click', () => {
-    const inputOtro = $('nOltOtro');
-    const willShow = inputOtro.classList.contains('is-hidden');
-    inputOtro.classList.toggle('is-hidden', !willShow);
-    if (willShow) {
-      inputOtro.focus();
     }
   });
 }

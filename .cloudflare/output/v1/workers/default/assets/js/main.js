@@ -29,7 +29,7 @@ import {
 const PAGE_TITLES = {
   live: 'Centro de reportes',
   new: 'Gestión de reportes',
-  ticket: 'Generador de tickets',
+  ticket: 'Tickets',
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
 };
@@ -169,7 +169,6 @@ function bootstrap() {
       populateOlts(store.rows);
       updateExportSummary();
       sync(true);
-      navigateTo('ticket');
       showDirectTicket(formatTicketText(normalizedRecord), normalizedRecord);
     },
     onConfigSaved: () => sync(true),

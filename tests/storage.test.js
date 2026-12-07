@@ -6,7 +6,7 @@ import {
   SPREADSHEET_ID,
   STORAGE_KEY,
 } from '../js/config.js';
-import { migrateDatabaseStorage } from '../js/services/storage.js';
+import { loadTheme, migrateDatabaseStorage, saveTheme } from '../js/services/storage.js';
 
 function createMemoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -54,5 +54,47 @@ describe('database storage migration', () => {
     assert.equal(mockStorage.getItem(`${STORAGE_KEY}_feed`), customUrl);
     assert.equal(mockStorage.getItem(`${STORAGE_KEY}_rows`), '[{"id":"EV-I-0000999"}]');
     assert.equal(mockStorage.getItem(`${STORAGE_KEY}_db_id`), SPREADSHEET_ID);
+  });
+});
+
+describe('theme storage', () => {
+  it('loads valid dark or light theme from storage', () => {
+    const darkStorage = createMemoryStorage({ [`${STORAGE_KEY}_theme`]: 'dark' });
+    const lightStorage = createMemoryStorage({ [`${STORAGE_KEY}_theme`]: 'light' });
+
+    assert.equal(loadTheme(darkStorage), 'dark');
+    assert.equal(loadTheme(lightStorage), 'light');
+  });
+
+  it('returns null when theme is missing, empty, invalid, or storage throws', () => {
+    assert.equal(loadTheme(createMemoryStorage()), null);
+    assert.equal(loadTheme(createMemoryStorage({ [`${STORAGE_KEY}_theme`]: '' })), null);
+    assert.equal(loadTheme(createMemoryStorage({ [`${STORAGE_KEY}_theme`]: 'sepia' })), null);
+
+    const brokenStorage = {
+      getItem() {
+        throw new Error('SecurityError');
+      },
+    };
+    assert.equal(loadTheme(brokenStorage), null);
+  });
+
+  it('saves valid theme and rejects invalid values or failing storage', () => {
+    const mockStorage = createMemoryStorage();
+    assert.equal(saveTheme('dark', mockStorage), true);
+    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_theme`), 'dark');
+
+    assert.equal(saveTheme('light', mockStorage), true);
+    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_theme`), 'light');
+
+    assert.equal(saveTheme('invalid', mockStorage), false);
+    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_theme`), 'light');
+
+    const brokenStorage = {
+      setItem() {
+        throw new Error('QuotaExceededError');
+      },
+    };
+    assert.equal(saveTheme('dark', brokenStorage), false);
   });
 });

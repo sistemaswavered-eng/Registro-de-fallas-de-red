@@ -10,9 +10,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=34">
-  <link rel="stylesheet" href="css/layout.css?v=34">
-  <link rel="stylesheet" href="css/components.css?v=34">
+  <link rel="stylesheet" href="css/variables.css?v=37">
+  <link rel="stylesheet" href="css/layout.css?v=37">
+  <link rel="stylesheet" href="css/components.css?v=37">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -190,7 +190,7 @@
         </button>
         <button type="button" class="nav-item" data-go="ticket">
           <svg class="icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>
-          <span>Generar ticket</span>
+          <span>Tickets</span>
         </button>
         <button type="button" class="nav-item" data-go="cierre">
           <svg class="icon" aria-hidden="true"><use href="#icon-clipboard-list"></use></svg>
@@ -358,15 +358,14 @@
                   <svg class="icon icon-sm ms-arrow" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
                 </div>
                 <div class="ms-panel">
-                  <input class="ms-search" id="msSearch" placeholder="Buscar...">
+                  <div class="ms-search-wrap">
+                    <svg class="icon icon-sm ms-search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                    <input class="ms-search" id="msSearch" placeholder="Buscar OLT / HUB..." autocomplete="off">
+                  </div>
                   <div id="msOpts"></div>
+                  <div class="ms-empty is-hidden" id="msEmpty">Sin resultados</div>
                 </div>
               </div>
-              <input id="nOltOtro" class="mt-sm is-hidden" placeholder="Escribir otro equipo...">
-              <button type="button" class="btn ghost mt-sm" id="btnOtroEquipo">
-                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-edit"></use></svg>
-                <span>Otro equipo</span>
-              </button>
             </div>
             <div>
               <label for="tarjeta">Tarjeta</label>
@@ -420,7 +419,7 @@
 
       <section class="page" id="pTicket">
         <div class="page-header">
-          <h1 class="hero-title">Generar ticket</h1>
+          <h1 class="hero-title">Tickets</h1>
         </div>
 
         <div class="panel-card">
@@ -640,6 +639,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=34"></script>
+  <script type="module" src="js/main.js?v=37"></script>
 </body>
 </html>

@@ -18,6 +18,7 @@ import {
   initRegisterView,
 } from './ui/registerView.js';
 import { initSheetModal, openSheet } from './ui/sheetModal.js';
+import { initTheme } from './ui/theme.js';
 import {
   initTicketView,
   openTicketFor,
@@ -29,7 +30,7 @@ import {
 const PAGE_TITLES = {
   live: 'Centro de reportes',
   new: 'Gestión de reportes',
-  ticket: 'Generador de tickets',
+  ticket: 'Tickets',
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
 };
@@ -149,6 +150,7 @@ function initNavigation() {
 }
 
 function bootstrap() {
+  initTheme();
   updateTopbarDate();
   initNavigation();
   initMultiselect();
@@ -169,7 +171,6 @@ function bootstrap() {
       populateOlts(store.rows);
       updateExportSummary();
       sync(true);
-      navigateTo('ticket');
       showDirectTicket(formatTicketText(normalizedRecord), normalizedRecord);
     },
     onConfigSaved: () => sync(true),

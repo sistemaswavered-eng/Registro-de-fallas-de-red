@@ -27,7 +27,11 @@ export function openSheet(corr, initialEstado = 'ACTUALIZACION') {
   $('sheet').classList.add('show');
 }
 
+let isSaving = false;
+
 async function handleSaveSheet(onSaved) {
+  if (isSaving) return;
+
   if (!$('sObs').value.trim()) {
     showToast('Escribe una observación', 'alert-triangle');
     return;
@@ -45,40 +49,49 @@ async function handleSaveSheet(onSaved) {
     return;
   }
 
-  const now = new Date();
-  const letter = est === 'FINALIZACION' ? 'F' : 'A';
-  const payload = {
-    id: `EV-${letter}-${String(store.editCorr).padStart(7, '0')}`,
-    estado: est,
-    analista: base.analista || 'S/A',
-    fecha: base.fecha,
-    hora: base.hora,
-    horaAccion: now.toTimeString().slice(0, 5),
-    tipoFalla: base.tipoFalla,
-    olt: base.olt,
-    origen: base.origen || '',
-    tarjeta: base.tarjeta || '',
-    pon: base.pon || '',
-    cajaNap: base.cajaNap || '',
-    coordenadasNap: base.coordenadasNap || '',
-    usuarios: base.usuarios,
-    ticket: base.ticket,
-    tiempoAfectacion: calculateElapsedSinceStart(base.fecha, base.hora, now),
-    observacion: $('sObs').value,
-    acciones: $('sAcc').value,
-    timestamp: now.toISOString(),
-    tipoRegistro: est,
-  };
+  const btn = $('btnGuardarCambio');
+  isSaving = true;
+  if (btn) btn.disabled = true;
 
-  markOwnRecord(payload);
-  await sendEventPayload(store.feedUrl, payload);
+  try {
+    const now = new Date();
+    const letter = est === 'FINALIZACION' ? 'F' : 'A';
+    const payload = {
+      id: `EV-${letter}-${String(store.editCorr).padStart(7, '0')}`,
+      estado: est,
+      analista: base.analista || 'S/A',
+      fecha: base.fecha,
+      hora: base.hora,
+      horaAccion: now.toTimeString().slice(0, 5),
+      tipoFalla: base.tipoFalla,
+      olt: base.olt,
+      origen: base.origen || '',
+      tarjeta: base.tarjeta || '',
+      pon: base.pon || '',
+      cajaNap: base.cajaNap || '',
+      coordenadasNap: base.coordenadasNap || '',
+      usuarios: base.usuarios,
+      ticket: base.ticket,
+      tiempoAfectacion: calculateElapsedSinceStart(base.fecha, base.hora, now),
+      observacion: $('sObs').value,
+      acciones: $('sAcc').value,
+      timestamp: now.toISOString(),
+      tipoRegistro: est,
+    };
 
-  const normalized = addLocalRecord(payload);
-  pushInboxEntry(payload.id, formatTicketText(normalized));
-  closeSheet();
+    markOwnRecord(payload);
+    await sendEventPayload(store.feedUrl, payload);
 
-  showToast(`${payload.id} sincronizado`, 'check-circle');
-  onSaved();
+    const normalized = addLocalRecord(payload);
+    pushInboxEntry(payload.id, formatTicketText(normalized));
+    closeSheet();
+
+    showToast(`${payload.id} sincronizado`, 'check-circle');
+    onSaved();
+  } finally {
+    isSaving = false;
+    if (btn) btn.disabled = false;
+  }
 }
 
 export function initSheetModal({ onSaved }) {

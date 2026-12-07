@@ -12,23 +12,198 @@
   /* Superficies y bordes */
   --bg-main: #f3f6fa;
   --bg-sidebar: #112236;
+  --bg-topbar: #ffffff;
   --bg-card: #ffffff;
   --bg-card-hover: #f8fafc;
+  --bg-elevated: #f8fafc;
+  --bg-table-head: #f8fafc;
+  --bg-code: #f6f9fc;
+  --bg-group-head: #fafbfd;
+  --bg-group-head-hover: #f1f5f9;
+  --bg-icon-box: #eef3f8;
   --bg-subtle: rgba(219, 228, 237, 0.45);
   --bg-input: #ffffff;
-  --border-subtle: #dbe4ed;
-  --border-strong: #a3bad2;
+  --bg-tab-hover: rgba(219, 228, 237, 0.35);
+  --bg-tab-active-hover: rgba(219, 228, 237, 0.5);
+  --bg-action-time: rgba(163, 186, 210, 0.18);
+  --bg-ms-opt-hover: rgba(219, 228, 237, 0.65);
 
-  /* Tipografía */
+  --border-subtle: #dbe4ed;
+  --border-row: #eef2f6;
+  --border-strong: #a3bad2;
+  --border-focus: #112236;
+  --focus-ring: rgba(67, 98, 128, 0.16);
+  --kpi-active-ring: rgba(17, 34, 54, 0.12);
+
+  /* Tipografía y acentos */
   --text-primary: #112236;
   --text-secondary: #436280;
+  --text-accent: #436280;
   --text-on-dark: #dbe4ed;
   --text-on-dark-muted: #a3bad2;
+  --accent-active: #112236;
+  --control-accent: #112236;
+
+  /* Botones y componentes interactivos */
+  --btn-primary-bg: #112236;
+  --btn-primary-hover: #1d3857;
+  --btn-primary-text: #ffffff;
+  --btn-secondary-bg: #436280;
+  --btn-secondary-hover: #344e68;
+  --btn-ghost-text: #112236;
+  --btn-ghost-hover-bg: #c5d4e4;
+  --btn-ghost-hover-border: #112236;
+  --btn-update-bg: rgba(163, 186, 210, 0.25);
+  --btn-update-border: #a3bad2;
+  --btn-update-text: #112236;
+  --btn-update-hover-bg: #8ca9c7;
+  --btn-update-hover-border: #436280;
+  --btn-ticket-bg: #dbe4ed;
+  --btn-ticket-border: #a3bad2;
+  --btn-ticket-text: #436280;
+  --btn-ticket-hover-bg: #c5d4e4;
+  --btn-ticket-hover-border: #436280;
+  --btn-ticket-hover-text: #112236;
+  --chip-bg: #dbe4ed;
+  --chip-border: #a3bad2;
+  --chip-text: #112236;
+
+  --kpi-icon-bg: #dbe4ed;
+  --kpi-icon-color: #112236;
+  --kpi-icon-dark-bg: #112236;
+  --kpi-icon-dark-color: #ffffff;
+
+  --tab-count-bg: #dbe4ed;
+  --tab-count-text: #436280;
+  --tab-count-active-bg: #112236;
+  --tab-count-active-text: #ffffff;
 
   /* Estados */
   --status-inicio: #b45309;
+  --status-inicio-bg: rgba(180, 83, 9, 0.1);
   --status-actualizacion: #436280;
+  --status-actualizacion-bg: #dbe4ed;
   --status-monitoreo: #64748b;
   --status-finalizacion: #047857;
+  --status-finalizacion-bg: rgba(4, 120, 87, 0.1);
   --status-danger: #b91c1c;
+  --status-danger-bg: rgba(185, 28, 28, 0.1);
+  --status-danger-border: rgba(185, 28, 28, 0.35);
+
+  /* Banner, selección, toast y sombras */
+  --banner-bg: rgba(163, 186, 210, 0.3);
+  --banner-border: #a3bad2;
+  --banner-accent: #112236;
+  --banner-text: #112236;
+  --row-selected-bg: rgba(163, 186, 210, 0.22);
+  --row-selected-border: #112236;
+  --row-flash-bg: rgba(163, 186, 210, 0.28);
+  --toast-bg: #112236;
+  --toast-border: #436280;
+  --toast-text: #ffffff;
+  --backdrop-overlay: rgba(17, 34, 54, 0.48);
+  --shadow-card: 0 4px 16px rgba(17, 34, 54, 0.04);
+  --shadow-card-hover: 0 8px 20px rgba(17, 34, 54, 0.07);
+  --shadow-modal: 0 20px 48px rgba(17, 34, 54, 0.28);
+  --shadow-dropdown: 0 12px 28px rgba(17, 34, 54, 0.16);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Superficies y bordes */
+  --bg-main: #0b1220;
+  --bg-sidebar: #080e1a;
+  --bg-topbar: #111a2b;
+  --bg-card: #111c2e;
+  --bg-card-hover: #17253b;
+  --bg-elevated: #152236;
+  --bg-table-head: #152236;
+  --bg-code: #0d1626;
+  --bg-group-head: #142135;
+  --bg-group-head-hover: #1b2c46;
+  --bg-icon-box: #1a2b44;
+  --bg-subtle: rgba(148, 163, 184, 0.12);
+  --bg-input: #0d1626;
+  --bg-tab-hover: rgba(148, 163, 184, 0.12);
+  --bg-tab-active-hover: rgba(96, 165, 250, 0.16);
+  --bg-action-time: rgba(59, 130, 246, 0.12);
+  --bg-ms-opt-hover: rgba(148, 163, 184, 0.16);
+
+  --border-subtle: #1f2f47;
+  --border-row: #1a283d;
+  --border-strong: #304663;
+  --border-focus: #60a5fa;
+  --focus-ring: rgba(96, 165, 250, 0.26);
+  --kpi-active-ring: rgba(96, 165, 250, 0.22);
+
+  /* Tipografía y acentos */
+  --text-primary: #e6edf6;
+  --text-secondary: #94adc7;
+  --text-accent: #93c5fd;
+  --accent-active: #60a5fa;
+  --control-accent: #3b82f6;
+
+  /* Botones y componentes interactivos */
+  --btn-primary-bg: #2b609e;
+  --btn-primary-hover: #3672b8;
+  --btn-primary-text: #ffffff;
+  --btn-secondary-bg: #243854;
+  --btn-secondary-hover: #2f486b;
+  --btn-ghost-text: #cfe0f5;
+  --btn-ghost-hover-bg: rgba(148, 163, 184, 0.16);
+  --btn-ghost-hover-border: #60a5fa;
+  --btn-update-bg: rgba(96, 165, 250, 0.16);
+  --btn-update-border: rgba(96, 165, 250, 0.38);
+  --btn-update-text: #bfdbfe;
+  --btn-update-hover-bg: rgba(96, 165, 250, 0.28);
+  --btn-update-hover-border: #60a5fa;
+  --btn-ticket-bg: #1a2a42;
+  --btn-ticket-border: #324b6e;
+  --btn-ticket-text: #cbd9ea;
+  --btn-ticket-hover-bg: #233756;
+  --btn-ticket-hover-border: #60a5fa;
+  --btn-ticket-hover-text: #f1f5f9;
+  --chip-bg: #1a2a42;
+  --chip-border: #324b6e;
+  --chip-text: #cbd9ea;
+
+  --kpi-icon-bg: #1a2b44;
+  --kpi-icon-color: #93c5fd;
+  --kpi-icon-dark-bg: #2b609e;
+  --kpi-icon-dark-color: #ffffff;
+
+  --tab-count-bg: #1a2b44;
+  --tab-count-text: #94adc7;
+  --tab-count-active-bg: #2b609e;
+  --tab-count-active-text: #ffffff;
+
+  /* Estados */
+  --status-inicio: #f59e0b;
+  --status-inicio-bg: rgba(245, 158, 11, 0.16);
+  --status-actualizacion: #93c5fd;
+  --status-actualizacion-bg: rgba(96, 165, 250, 0.16);
+  --status-monitoreo: #94a3b8;
+  --status-finalizacion: #34d399;
+  --status-finalizacion-bg: rgba(52, 211, 153, 0.16);
+  --status-danger: #f87171;
+  --status-danger-bg: rgba(248, 113, 113, 0.16);
+  --status-danger-border: rgba(248, 113, 113, 0.4);
+
+  /* Banner, selección, toast y sombras */
+  --banner-bg: rgba(59, 130, 246, 0.15);
+  --banner-border: rgba(96, 165, 250, 0.35);
+  --banner-accent: #60a5fa;
+  --banner-text: #dbeafe;
+  --row-selected-bg: rgba(59, 130, 246, 0.18);
+  --row-selected-border: #60a5fa;
+  --row-flash-bg: rgba(96, 165, 250, 0.24);
+  --toast-bg: #1b2b44;
+  --toast-border: #3b5982;
+  --toast-text: #f1f5f9;
+  --backdrop-overlay: rgba(4, 9, 18, 0.72);
+  --shadow-card: 0 4px 18px rgba(0, 0, 0, 0.28);
+  --shadow-card-hover: 0 10px 24px rgba(0, 0, 0, 0.36);
+  --shadow-modal: 0 20px 50px rgba(0, 0, 0, 0.55);
+  --shadow-dropdown: 0 12px 28px rgba(0, 0, 0, 0.45);
 }

@@ -12,6 +12,7 @@ const KEYS = {
   inbox: `${STORAGE_KEY}_bandeja`,
   collapsed: `${STORAGE_KEY}_col`,
   dbId: `${STORAGE_KEY}_db_id`,
+  theme: `${STORAGE_KEY}_theme`,
 };
 
 /**
@@ -110,4 +111,32 @@ export function loadCollapsedGroups() {
 
 export function saveCollapsedGroups(groups) {
   writeJson(KEYS.collapsed, groups);
+}
+
+/**
+ * Loads the persisted theme ('dark' | 'light') or null if unset/invalid.
+ */
+export function loadTheme(storage = globalThis.localStorage) {
+  try {
+    if (!storage) return null;
+    const val = storage.getItem(KEYS.theme);
+    return val === 'dark' || val === 'light' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persists a valid theme ('dark' | 'light') to storage.
+ */
+export function saveTheme(theme, storage = globalThis.localStorage) {
+  if ((theme !== 'dark' && theme !== 'light') || !storage) {
+    return false;
+  }
+  try {
+    storage.setItem(KEYS.theme, theme);
+    return true;
+  } catch {
+    return false;
+  }
 }

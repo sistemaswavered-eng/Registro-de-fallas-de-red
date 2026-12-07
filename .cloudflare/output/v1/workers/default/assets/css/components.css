@@ -728,6 +728,12 @@ textarea {
   background: var(--color-navy-hover);
 }
 
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 .btn.wa {
   background: var(--color-navy);
   color: #ffffff;
@@ -1180,17 +1186,38 @@ summary {
   display: block;
 }
 
-.ms-search {
+.ms-search-wrap {
   position: sticky;
   top: 0;
-  width: 100%;
-  border: none;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: #f6f9fc;
   border-bottom: 1px solid var(--border-subtle);
   border-radius: 10px 10px 0 0;
-  background: #f6f9fc;
+  color: var(--color-slate);
+}
+
+.ms-search {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  border: none;
+  background: transparent;
   color: var(--text-primary);
-  padding: 10px 12px;
+  padding: 10px 0;
   font-size: 13px;
+  outline: none;
+  box-shadow: none;
+}
+
+.ms-empty {
+  padding: 14px 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  text-align: center;
 }
 
 .ms-group {
@@ -1295,11 +1322,13 @@ summary {
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 768px) {
   .kpi-grid {
-    grid-template-columns: 1fr;
+    display: none;
   }
+}
 
+@media (max-width: 560px) {
   .search-field {
     width: 100%;
   }
