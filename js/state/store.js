@@ -1,0 +1,117 @@
+import {
+  CLOSED_GROUPS_STEP,
+  DEFAULT_FEED,
+  INITIAL_CLOSED_GROUPS,
+  MAX_INBOX_ITEMS,
+} from '../config.js';
+import {
+  buildSignature,
+  consolidateEvents,
+  mergeRecords,
+  normalizeRecord,
+  recordKey,
+} from '../domain/records.js';
+import {
+  loadAtomicUrl,
+  loadCollapsedGroups,
+  loadFeedUrl,
+  loadInbox,
+  loadRows,
+  saveAtomicUrl,
+  saveCollapsedGroups,
+  saveFeedUrl,
+  saveInbox,
+  saveRows,
+} from '../services/storage.js';
+
+const initialRows = loadRows().map(normalizeRecord);
+const vistos = new Set(initialRows.map(recordKey));
+
+export const store = {
+  feedUrl: loadFeedUrl(),
+  atomicUrl: loadAtomicUrl(),
+  rows: initialRows,
+  vistos,
+  propios: new Set(),
+  bandeja: loadInbox(),
+  primera: initialRows.length === 0,
+  filtro: '',
+  selCorr: null,
+  editCorr: null,
+  cerradosCol: new Set(loadCollapsedGroups()),
+  lastSig: buildSignature(initialRows),
+  maxGrupos: INITIAL_CLOSED_GROUPS,
+};
+
+export function getConsolidated() {
+  return consolidateEvents(store.rows);
+}
+
+export function applySyncedRows(rawArray) {
+  const incoming = rawArray.map(normalizeRecord);
+  store.rows = mergeRecords(store.rows, incoming);
+
+  const nuevas = [];
+  store.rows.forEach((row) => {
+    const key = recordKey(row);
+    if (!store.vistos.has(key)) {
+      store.vistos.add(key);
+      if (!store.primera && !store.propios.has(key)) {
+        nuevas.push(row);
+      }
+    }
+  });
+  store.primera = false;
+
+  const sig = buildSignature(store.rows);
+  const changed = sig !== store.lastSig;
+  if (changed) {
+    store.lastSig = sig;
+    saveRows(store.rows);
+  }
+
+  return { nuevas, changed };
+}
+
+export function markOwnRecord(record) {
+  store.propios.add(recordKey(record));
+}
+
+export function addLocalRecord(record) {
+  const normalized = normalizeRecord(record);
+  store.rows.push(normalized);
+  store.vistos.add(recordKey(normalized));
+  store.lastSig = buildSignature(store.rows);
+  saveRows(store.rows);
+  return normalized;
+}
+
+export function pushInboxEntry(id, texto) {
+  store.bandeja.unshift({ id, texto, ts: Date.now() });
+  store.bandeja = store.bandeja.slice(0, MAX_INBOX_ITEMS);
+  saveInbox(store.bandeja);
+}
+
+export function toggleCollapsedGroup(fecha) {
+  if (store.cerradosCol.has(fecha)) {
+    store.cerradosCol.delete(fecha);
+  } else {
+    store.cerradosCol.add(fecha);
+  }
+  saveCollapsedGroups([...store.cerradosCol]);
+}
+
+export function expandMoreGroups() {
+  store.maxGrupos += CLOSED_GROUPS_STEP;
+}
+
+export function setFilter(estado) {
+  store.filtro = estado;
+}
+
+export function setConfig(feedUrl, atomicUrl) {
+  store.feedUrl = (feedUrl || '').trim() || DEFAULT_FEED;
+  store.atomicUrl = (atomicUrl || '').trim();
+  saveFeedUrl(store.feedUrl);
+  saveAtomicUrl(store.atomicUrl);
+}

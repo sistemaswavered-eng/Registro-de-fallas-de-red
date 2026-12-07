@@ -1,0 +1,8 @@
+{
+  "name": "registro-de-fallas-de-red",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

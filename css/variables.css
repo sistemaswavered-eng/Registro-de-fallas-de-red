@@ -1,0 +1,34 @@
+:root {
+  /* Paleta base corporativa */
+  --color-navy: #112236;
+  --color-navy-hover: #1d3857;
+  --color-slate: #436280;
+  --color-slate-hover: #344e68;
+  --color-accent: #a3bad2;
+  --color-accent-hover: #8ca9c7;
+  --color-surface: #dbe4ed;
+  --color-surface-hover: #c5d4e4;
+
+  /* Superficies y bordes */
+  --bg-main: #f3f6fa;
+  --bg-sidebar: #112236;
+  --bg-card: #ffffff;
+  --bg-card-hover: #f8fafc;
+  --bg-subtle: rgba(219, 228, 237, 0.45);
+  --bg-input: #ffffff;
+  --border-subtle: #dbe4ed;
+  --border-strong: #a3bad2;
+
+  /* Tipografía */
+  --text-primary: #112236;
+  --text-secondary: #436280;
+  --text-on-dark: #dbe4ed;
+  --text-on-dark-muted: #a3bad2;
+
+  /* Estados */
+  --status-inicio: #b45309;
+  --status-actualizacion: #436280;
+  --status-monitoreo: #64748b;
+  --status-finalizacion: #047857;
+  --status-danger: #b91c1c;
+}
