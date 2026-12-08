@@ -87,6 +87,12 @@ export function openSheet(corr, initialEstado = 'ACTUALIZACION') {
     $('sHora').value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   }
   updateSheetDurationPreview(record);
+  const initialObs = String(record.observacionInicial || record.observacion || '').trim();
+  const prevUpdates = String(record.observacionActualizacion || '').trim();
+  if ($('sPrevObs')) $('sPrevObs').textContent = initialObs;
+  if ($('sPrevUpdates')) $('sPrevUpdates').textContent = prevUpdates;
+  $('sPrevUpdatesWrap')?.classList.toggle('is-hidden', !prevUpdates);
+  $('sHistoryBox')?.classList.toggle('is-hidden', !initialObs && !prevUpdates);
   $('sObs').value = '';
   $('sAcc').value = '';
   $('sheet').classList.add('show');
@@ -143,6 +149,9 @@ async function handleSaveSheet(onSaved, onConflict) {
     const horaAccion =
       normalizeTimeString($('sHora')?.value) ||
       `${String(actionDate.getHours()).padStart(2, '0')}:${String(actionDate.getMinutes()).padStart(2, '0')}`;
+    const newObsText = $('sObs').value.trim();
+    const initialObs = String(base.observacionInicial || base.observacion || '').trim();
+    const fechaActualizacion = `${fechaAccion} ${horaAccion}:00`;
     const payload = {
       id: formatEventId(est, targetCorr) || `EV-${letter}-${String(targetCorr).padStart(7, '0')}`,
       estado: est,
@@ -151,6 +160,7 @@ async function handleSaveSheet(onSaved, onConflict) {
       hora: base.hora,
       fechaAccion,
       horaAccion,
+      fechaActualizacion,
       tipoFalla: base.tipoFalla,
       olt: base.olt,
       tarjeta: base.tarjeta || '',
@@ -160,7 +170,8 @@ async function handleSaveSheet(onSaved, onConflict) {
       usuarios: base.usuarios,
       ticket: base.ticket,
       tiempoAfectacion: calculateElapsedSinceStart(base.fecha, base.hora, actionDate),
-      observacion: $('sObs').value,
+      observacion: initialObs || newObsText,
+      observacionActualizacion: newObsText,
       acciones: $('sAcc').value,
       clientUid: generateClientUid(),
     };

@@ -126,6 +126,8 @@ function createMockElement(tagName = 'div', id = '') {
         el.children = parseMsOptsHtml(_innerHTML, el);
       } else if (el.id === 'cList') {
         el.children = parseCierreListHtml(_innerHTML, el);
+      } else if (el.id === 'gList') {
+        el.children = parseGestionListHtml(_innerHTML, el);
       }
     },
     get nextElementSibling() {
@@ -226,6 +228,10 @@ function matchesSimpleSelector(el, sel) {
   if (sel === '[data-kpi-filter]') return el.dataset?.kpiFilter !== undefined;
   if (sel === '[data-action]') return el.dataset?.action !== undefined;
   if (sel === '[data-remove-olt]') return el.dataset?.removeOlt !== undefined;
+  if (sel === '[data-gcount]') return el.dataset?.gcount !== undefined;
+  if (sel === '[data-g-tab]') return el.dataset?.gTab !== undefined;
+  if (sel === '[data-gestion-edit]') return el.dataset?.gestionEdit !== undefined;
+  if (sel === '[data-gestion-delete]') return el.dataset?.gestionDelete !== undefined;
   return el.tagName === sel.toUpperCase();
 }
 
@@ -297,6 +303,48 @@ function parseCierreListHtml(html, parent) {
   return nodes;
 }
 
+function parseGestionListHtml(html, parent) {
+  const nodes = [];
+  const rowRe = /<div class="gestion-row" data-gestion-id="([^"]*)">([\s\S]*?)<div class="row-actions">([\s\S]*?)<\/div>\s*<\/div>/g;
+  let match;
+  while ((match = rowRe.exec(html)) !== null) {
+    const row = createMockElement('div');
+    row.classList.add('gestion-row');
+    row.dataset.gestionId = unescapeAttr(match[1]);
+    row.parentNode = parent;
+
+    const labelMatch = /<span class="gestion-label">([\s\S]*?)<\/span>/.exec(match[2]);
+    if (labelMatch) {
+      const lbl = createMockElement('span');
+      lbl.classList.add('gestion-label');
+      lbl.textContent = unescapeAttr(labelMatch[1]);
+      lbl.parentNode = row;
+      row.children.push(lbl);
+    }
+
+    const editMatch = /data-gestion-edit="([^"]*)"/.exec(match[3]);
+    if (editMatch) {
+      const btn = createMockElement('button');
+      btn.classList.add('btn-action', 'btn-update');
+      btn.dataset.gestionEdit = unescapeAttr(editMatch[1]);
+      btn.parentNode = row;
+      row.children.push(btn);
+    }
+
+    const delMatch = /data-gestion-delete="([^"]*)"/.exec(match[3]);
+    if (delMatch) {
+      const btn = createMockElement('button');
+      btn.classList.add('btn-action', 'btn-danger');
+      btn.dataset.gestionDelete = unescapeAttr(delMatch[1]);
+      btn.parentNode = row;
+      row.children.push(btn);
+    }
+
+    nodes.push(row);
+  }
+  return nodes;
+}
+
 function addOption(selectEl, value, text = value, selected = false) {
   const opt = createMockElement('option');
   opt.value = value;
@@ -337,6 +385,7 @@ function createMockDocument() {
     ['pTicket', 'section'],
     ['pCierre', 'section'],
     ['pExport', 'section'],
+    ['pGestion', 'section'],
     ['banner', 'div'],
     ['live', 'span'],
     ['liveTxt', 'span'],
@@ -410,16 +459,40 @@ function createMockDocument() {
     ['sTiempo', 'input'],
     ['sObs', 'textarea'],
     ['sAcc', 'textarea'],
+    ['sHistoryBox', 'div'],
+    ['sPrevObs', 'div'],
+    ['sPrevUpdatesWrap', 'div'],
+    ['sPrevUpdates', 'div'],
     ['btnGuardarCambio', 'button'],
     ['btnCancelarSheet', 'button'],
     ['ticketModal', 'div'],
     ['tmTitle', 'h3'],
     ['tmBase', 'div'],
+    ['tmHistory', 'div'],
+    ['tmInitObs', 'div'],
+    ['tmUpdateDate', 'div'],
+    ['tmUpdateObsWrap', 'div'],
+    ['tmUpdateObs', 'div'],
     ['mPrev', 'div'],
     ['btnCloseTicketModal', 'button'],
     ['btnCloseTicketFooter', 'button'],
     ['btnCopyTicket', 'button'],
     ['btnMailTicket', 'button'],
+    ['gTabs', 'div'],
+    ['gSectionTitle', 'h2'],
+    ['gSectionSubtitle', 'p'],
+    ['gSearch', 'input'],
+    ['gNewValue', 'input'],
+    ['btnGestionAdd', 'button'],
+    ['gList', 'div'],
+    ['gestionModal', 'div'],
+    ['gmTitle', 'h3'],
+    ['gmBase', 'div'],
+    ['btnCloseGestionModal', 'button'],
+    ['gmLabel', 'label'],
+    ['gmValue', 'input'],
+    ['btnGuardarGestion', 'button'],
+    ['btnCancelarGestion', 'button'],
     ['toast', 'div'],
   ];
 
@@ -427,10 +500,24 @@ function createMockDocument() {
     register(id, tag);
   }
 
-  for (const id of ['pLive', 'pNew', 'pTicket', 'pCierre', 'pExport']) {
+  for (const id of ['pLive', 'pNew', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
+
+  const gTabsEl = elements.get('gTabs');
+  for (const key of ['analistas', 'equipos', 'tipos-falla']) {
+    const tabBtn = createMockElement('button');
+    tabBtn.classList.add('filter-btn');
+    if (key === 'analistas') tabBtn.classList.add('active');
+    tabBtn.dataset.gTab = key;
+    const countSpan = createMockElement('span');
+    countSpan.classList.add('tab-count');
+    countSpan.dataset.gcount = key;
+    countSpan.textContent = '0';
+    tabBtn.appendChild(countSpan);
+    gTabsEl.appendChild(tabBtn);
+  }
 
   const estadoEl = elements.get('estado');
   addOption(estadoEl, '', '-- Seleccionar --', true);
@@ -541,7 +628,15 @@ const {
   populateCatalogSelects,
 } = await import('../js/ui/registerView.js');
 const { initSheetModal, openSheet } = await import('../js/ui/sheetModal.js');
+const { initTicketView, openTicketFor } = await import('../js/ui/ticketView.js');
 const { initCierreView, prepareCierre } = await import('../js/ui/cierreView.js');
+const {
+  closeGestionModal,
+  getActiveGestionTab,
+  initGestionView,
+  openGestionEditModal,
+  renderGestionView,
+} = await import('../js/ui/gestionView.js');
 const { bootstrap, loadCatalogsFromApi, sync } = await import('../js/main.js');
 
 after(() => {
@@ -574,15 +669,23 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=43/);
-    assert.match(html, /css\/layout\.css\?v=43/);
-    assert.match(html, /css\/components\.css\?v=43/);
-    assert.match(html, /js\/main\.js\?v=43/);
-    assert.doesNotMatch(html, /\?v=42/);
+    assert.match(html, /css\/variables\.css\?v=45/);
+    assert.match(html, /css\/layout\.css\?v=45/);
+    assert.match(html, /css\/components\.css\?v=45/);
+    assert.match(html, /js\/main\.js\?v=45/);
+    assert.doesNotMatch(html, /\?v=44/);
+    assert.match(html, /id="sHistoryBox"/);
+    assert.match(html, /id="tmHistory"/);
 
     assert.match(html, /<symbol id="icon-file-table"/);
+    assert.match(html, /<symbol id="icon-trash"/);
     assert.match(html, /<use href="#icon-file-table"><\/use>/);
     assert.doesNotMatch(html, /icon-file-spreadsheet/);
+
+    assert.match(html, /data-go="gestion"/);
+    assert.match(html, /<span>Gestión<\/span>/);
+    assert.match(html, /id="pGestion"/);
+    assert.match(html, /id="gestionModal"/);
 
     assert.match(html, /Configuración de conexión API MySQL/);
     assert.match(
@@ -833,6 +936,9 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
 
     await mockDoc.getElementById('btnRegistrar').click();
     assert.equal(sentBody.id, 'EV-A-0000407');
+    assert.equal(sentBody.observacion, 'Corte troncal');
+    assert.equal(sentBody.observacionActualizacion, 'Empalme en progreso');
+    assert.equal(sentBody.fechaActualizacion, '2026-12-08 15:05:00');
     assert.equal(sentBody.fechaAccion, '2026-12-08');
     assert.equal(sentBody.horaAccion, '15:05');
     assert.equal(sentBody.acciones, 'Fusión de fibra');
@@ -922,6 +1028,7 @@ describe('sheetModal MySQL POST and 409 conflict handling', () => {
     });
 
     openSheet('0000100', 'ACTUALIZACION');
+    assert.equal(mockDoc.getElementById('sPrevObs').textContent, 'Inicio');
     mockDoc.getElementById('sFecha').value = '2026-12-08';
     mockDoc.getElementById('sHora').value = '09:15';
     mockDoc.getElementById('sObs').value = 'Equipo en sitio';
@@ -944,9 +1051,11 @@ describe('sheetModal MySQL POST and 409 conflict handling', () => {
             fecha: '2026-12-08',
             hora: '08:00',
             horaAccion: '09:15',
+            fechaActualizacion: '2026-12-08 09:15:00',
             tipoFalla: 'Avería de Red',
             olt: 'HUB-CARUPANO',
-            observacion: 'Equipo en sitio',
+            observacion: 'Inicio',
+            observacionActualizacion: 'Equipo en sitio',
             timestamp: '2026-12-08T09:15:00-04:00',
             tipoRegistro: 'ACTUALIZACION',
           },
@@ -955,11 +1064,67 @@ describe('sheetModal MySQL POST and 409 conflict handling', () => {
     };
 
     await mockDoc.getElementById('btnGuardarCambio').click();
+    assert.equal(sentBody.observacion, 'Inicio');
+    assert.equal(sentBody.observacionActualizacion, 'Equipo en sitio');
+    assert.equal(sentBody.fechaActualizacion, '2026-12-08 09:15:00');
     assert.equal(sentBody.fechaAccion, '2026-12-08');
     assert.ok(sentBody.clientUid);
     assert.equal(store.rows.length, 2);
     assert.equal(savedRec?.id, 'EV-A-0000100');
     assert.equal(mockDoc.getElementById('sheet').classList.contains('show'), false);
+
+    // Reopen sheet after update -> #sPrevObs preserves initial observation and #sPrevUpdates shows previous update
+    openSheet('0000100', 'ACTUALIZACION');
+    assert.equal(mockDoc.getElementById('sPrevObs').textContent, 'Inicio');
+    assert.match(mockDoc.getElementById('sPrevUpdates').textContent, /Equipo en sitio/);
+    assert.equal(mockDoc.getElementById('sPrevUpdatesWrap').classList.contains('is-hidden'), false);
+  });
+});
+
+describe('ticketView observation history rendering', () => {
+  beforeEach(resetTestEnv);
+
+  it('displays both initial and update observations in #tmHistory and #mPrev when consulting a ticket', () => {
+    initTicketView();
+    applySyncedRows([
+      {
+        dbId: 200,
+        id: 'EV-I-0000200',
+        estado: 'INICIO',
+        analista: 'David Moro',
+        fecha: '2026-12-08',
+        hora: '08:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Corte inicial en enlace',
+        timestamp: '2026-12-08T08:00:00-04:00',
+        tipoRegistro: 'INICIO',
+      },
+      {
+        dbId: 201,
+        id: 'EV-A-0000200',
+        estado: 'ACTUALIZACION',
+        analista: 'Lucía Silva',
+        fecha: '2026-12-08',
+        hora: '08:00',
+        horaAccion: '10:30',
+        fechaActualizacion: '2026-12-08 10:30:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Corte inicial en enlace',
+        observacionActualizacion: 'Empalme en curso',
+        timestamp: '2026-12-08T10:30:00-04:00',
+        tipoRegistro: 'ACTUALIZACION',
+      },
+    ]);
+
+    const opened = openTicketFor('0000200');
+    assert.equal(opened, true);
+    assert.equal(mockDoc.getElementById('tmHistory').classList.contains('is-hidden'), false);
+    assert.equal(mockDoc.getElementById('tmInitObs').textContent, 'Corte inicial en enlace');
+    assert.match(mockDoc.getElementById('tmUpdateDate').textContent, /2026-12-08 10:30:00/);
+    assert.match(mockDoc.getElementById('tmUpdateObs').textContent, /Empalme en curso/);
+    assert.match(mockDoc.getElementById('mPrev').textContent, /OBSERVACIÓN INICIAL[\s\S]*Corte inicial en enlace[\s\S]*OBSERVACIONES DE ACTUALIZACIÓN[\s\S]*Empalme en curso/);
   });
 });
 
@@ -1137,5 +1302,187 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
     resolveSlowFetch();
     await Promise.all([p1, p2]);
     assert.equal(slowCount, 1);
+  });
+});
+
+describe('gestionView catalog management CRUD', () => {
+  beforeEach(resetTestEnv);
+
+  it('switches tabs, updates counts, and filters items by search query', async () => {
+    setCatalogs({
+      analistas: [
+        { id: 1, nombre: 'Andrés Rodríguez' },
+        { id: 2, nombre: 'David Moro' },
+      ],
+      equipos: [{ id: 10, descripcion: 'HUB-CARUPANO' }],
+      tiposFalla: [
+        { id: 20, descripcion: 'Avería de Red' },
+        { id: 21, descripcion: 'LOS Total-OLT' },
+        { id: 22, descripcion: 'Falla eléctrica en el HUB' },
+      ],
+    });
+
+    initGestionView();
+    assert.equal(getActiveGestionTab(), 'analistas');
+    assert.equal(mockDoc.querySelectorAll('#gTabs [data-gcount]')[0].textContent, '2');
+    assert.equal(mockDoc.querySelectorAll('#gTabs [data-gcount]')[1].textContent, '1');
+    assert.equal(mockDoc.querySelectorAll('#gTabs [data-gcount]')[2].textContent, '3');
+    assert.equal(mockDoc.querySelectorAll('#gList .gestion-row').length, 2);
+
+    // Search filters accent-insensitively
+    mockDoc.getElementById('gSearch').value = 'andres';
+    await mockDoc.getElementById('gSearch').dispatchEvent('input');
+    assert.equal(mockDoc.querySelectorAll('#gList .gestion-row').length, 1);
+    assert.equal(
+      mockDoc.querySelectorAll('#gList .gestion-label')[0].textContent,
+      'Andrés Rodríguez'
+    );
+
+    // Switch to equipos tab clears search and renders equipment rows
+    const equiposTab = mockDoc.querySelectorAll('#gTabs [data-g-tab]')[1];
+    await mockDoc.getElementById('gTabs').dispatchEvent({ type: 'click', target: equiposTab });
+    assert.equal(getActiveGestionTab(), 'equipos');
+    assert.equal(mockDoc.getElementById('gSearch').value, '');
+    assert.equal(mockDoc.getElementById('gSectionTitle').textContent, 'Equipos (HUB / OLT)');
+    assert.equal(mockDoc.querySelectorAll('#gList .gestion-row').length, 1);
+    assert.match(mockDoc.getElementById('gList').innerHTML, /HUBS/);
+
+    // Switch to tipos-falla tab
+    const tiposTab = mockDoc.querySelectorAll('#gTabs [data-g-tab]')[2];
+    await mockDoc.getElementById('gTabs').dispatchEvent({ type: 'click', target: tiposTab });
+    assert.equal(getActiveGestionTab(), 'tipos-falla');
+    assert.equal(mockDoc.querySelectorAll('#gList .gestion-row').length, 3);
+  });
+
+  it('creates, edits via modal, and deletes catalog items while invoking onCatalogMutated', async () => {
+    setCatalogs({
+      analistas: [{ id: 1, nombre: 'David Moro' }],
+      equipos: [{ id: 10, descripcion: 'HUB-CARUPANO' }],
+      tiposFalla: [{ id: 20, descripcion: 'Avería de Red' }],
+    });
+
+    const mutations = [];
+    initGestionView({
+      onCatalogMutated: async (opts) => {
+        mutations.push(opts);
+        renderGestionView();
+      },
+    });
+
+    // Empty input blocks creation with toast
+    mockDoc.getElementById('gNewValue').value = '   ';
+    await mockDoc.getElementById('btnGestionAdd').click();
+    assert.match(mockDoc.getElementById('toast').innerHTML, /Ingresa un nombre/);
+
+    // Create analista (POST /catalogs/analistas)
+    const calls = [];
+    globalThis.fetch = async (url, opts) => {
+      calls.push({ url, opts, body: opts.body ? JSON.parse(opts.body) : null });
+      if (opts.method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            ok: true,
+            data: { id: 2, nombre: 'Lucía Silva', nivel: null },
+          }),
+        };
+      }
+      if (opts.method === 'PUT') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: { id: 10, descripcion: 'HUB-CARUPANO-NORTE' },
+          }),
+        };
+      }
+      if (opts.method === 'DELETE') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, id: 20, deleted: true }),
+        };
+      }
+      throw new Error(`Unexpected call ${opts.method} ${url}`);
+    };
+
+    mockDoc.getElementById('gNewValue').value = 'Lucía Silva';
+    await mockDoc.getElementById('btnGestionAdd').click();
+    assert.equal(calls[0].url, 'api/catalogs/analistas');
+    assert.equal(calls[0].opts.method, 'POST');
+    assert.deepEqual(calls[0].body, { nombre: 'Lucía Silva' });
+    assert.equal(mockDoc.getElementById('gNewValue').value, '');
+    assert.deepEqual(mutations[0], { shouldResyncRows: false });
+
+    // Switch to equipos and edit via modal
+    const equiposTab = mockDoc.querySelectorAll('#gTabs [data-g-tab]')[1];
+    await mockDoc.getElementById('gTabs').dispatchEvent({ type: 'click', target: equiposTab });
+    const editBtn = mockDoc.querySelectorAll('#gList [data-gestion-edit]')[0];
+    await mockDoc.getElementById('gList').dispatchEvent({ type: 'click', target: editBtn });
+
+    assert.ok(mockDoc.getElementById('gestionModal').classList.contains('show'));
+    assert.equal(mockDoc.getElementById('gmValue').value, 'HUB-CARUPANO');
+
+    // Unchanged value closes modal without API call
+    await mockDoc.getElementById('btnGuardarGestion').click();
+    assert.equal(mockDoc.getElementById('gestionModal').classList.contains('show'), false);
+    assert.equal(calls.length, 1);
+
+    // Changed value submits PUT /catalogs/equipos/10
+    openGestionEditModal('equipos', 10);
+    mockDoc.getElementById('gmValue').value = 'HUB-CARUPANO-NORTE';
+    await mockDoc.getElementById('btnGuardarGestion').click();
+    assert.equal(calls[1].url, 'api/catalogs/equipos/10');
+    assert.equal(calls[1].opts.method, 'PUT');
+    assert.deepEqual(calls[1].body, { descripcion: 'HUB-CARUPANO-NORTE' });
+    assert.equal(mockDoc.getElementById('gestionModal').classList.contains('show'), false);
+    assert.deepEqual(mutations[1], { shouldResyncRows: true });
+
+    // Switch to tipos-falla, test cancel delete and confirm delete
+    const tiposTab = mockDoc.querySelectorAll('#gTabs [data-g-tab]')[2];
+    await mockDoc.getElementById('gTabs').dispatchEvent({ type: 'click', target: tiposTab });
+    const delBtn = mockDoc.querySelectorAll('#gList [data-gestion-delete]')[0];
+
+    globalThis.confirm = () => false;
+    await mockDoc.getElementById('gList').dispatchEvent({ type: 'click', target: delBtn });
+    assert.equal(calls.length, 2);
+
+    globalThis.confirm = () => true;
+    await mockDoc.getElementById('gList').dispatchEvent({ type: 'click', target: delBtn });
+    assert.equal(calls[2].url, 'api/catalogs/tipos-falla/20');
+    assert.equal(calls[2].opts.method, 'DELETE');
+    assert.deepEqual(mutations[2], { shouldResyncRows: true });
+
+    closeGestionModal();
+  });
+
+  it('shows server error toast on 409 duplicate or 400 validation error', async () => {
+    setCatalogs({
+      analistas: [{ id: 1, nombre: 'David Moro' }],
+      equipos: [],
+      tiposFalla: [],
+    });
+
+    initGestionView();
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        ok: false,
+        code: 'DUPLICATE_CATALOG_ITEM',
+        error: 'Ya existe un analista con ese nombre',
+      }),
+    });
+
+    mockDoc.getElementById('gNewValue').value = 'David Moro';
+    await mockDoc.getElementById('btnGestionAdd').click();
+    assert.match(
+      mockDoc.getElementById('toast').innerHTML,
+      /Ya existe un analista con ese nombre/
+    );
+    assert.equal(mockDoc.getElementById('gNewValue').value, 'David Moro');
   });
 });

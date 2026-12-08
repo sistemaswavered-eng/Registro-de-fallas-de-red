@@ -53,7 +53,7 @@ try {
     if ($corsOrigin !== '*') {
         header('Vary: Origin');
     }
-    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+    header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
     header('Access-Control-Allow-Headers: Content-Type');
 
     $method = strtoupper(trim((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')));
@@ -61,7 +61,7 @@ try {
         http_response_code(204);
     } else {
         $body = null;
-        if ($method === 'POST') {
+        if (in_array($method, ['POST', 'PUT'], true)) {
             $rawInput = file_get_contents('php://input');
             $body = Router::parseJsonBody($rawInput === false ? '' : $rawInput);
         }

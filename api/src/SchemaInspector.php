@@ -12,6 +12,8 @@ final class SchemaInspector
      *   hasFechaAccion: bool,
      *   hasCreatedAt: bool,
      *   hasClientUid: bool,
+     *   hasFechaActualizacion: bool,
+     *   hasObservacionActualizacion: bool,
      *   hasCierresTable: bool,
      *   hasCorrelativoSeq: bool,
      *   coordenadasMaxLength: ?int,
@@ -25,6 +27,8 @@ final class SchemaInspector
             'hasFechaAccion' => false,
             'hasCreatedAt' => false,
             'hasClientUid' => false,
+            'hasFechaActualizacion' => false,
+            'hasObservacionActualizacion' => false,
             'hasCierresTable' => false,
             'hasCorrelativoSeq' => false,
             'coordenadasMaxLength' => null,
@@ -54,6 +58,10 @@ final class SchemaInspector
                     $capabilities['hasCreatedAt'] = true;
                 } elseif ($column === 'client_uid') {
                     $capabilities['hasClientUid'] = true;
+                } elseif ($column === 'fecha_actualizacion') {
+                    $capabilities['hasFechaActualizacion'] = true;
+                } elseif ($column === 'observacion_actualizacion') {
+                    $capabilities['hasObservacionActualizacion'] = true;
                 } elseif ($column === 'coordenadas' && $maxLength !== null && is_numeric($maxLength)) {
                     $capabilities['coordenadasMaxLength'] = (int) $maxLength;
                 }

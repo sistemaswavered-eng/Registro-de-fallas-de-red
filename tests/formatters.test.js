@@ -86,6 +86,28 @@ describe('formatters domain logic', () => {
     assert.match(finalizacion, /🔹 \*TARJETA:\* 1/);
     assert.match(finalizacion, /🔹 \*ACCIONES IMPLEMENTADAS:\*\n_Se fusionó hilo 4_/);
     assert.match(finalizacion, /Se finaliza evento\. Para su información\.$/);
+
+    const trackedUpdate = formatTicketText({
+      id: 'EV-A-0000099',
+      estado: 'ACTUALIZACION',
+      analista: 'Lucía Silva',
+      fecha: '2026-12-08',
+      hora: '09:00',
+      horaAccion: '11:45',
+      fechaActualizacion: '2026-12-08 11:45:00',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      observacionInicial: 'Fibra cortada en troncal',
+      observacion: 'Fibra cortada en troncal',
+      observacionActualizacion: 'Cuadrilla en sitio\n\nEmpalme en curso',
+    });
+
+    assert.match(trackedUpdate, /🔹 \*FECHA ACTUALIZACIÓN:\* 2026-12-08 11:45:00/);
+    assert.match(trackedUpdate, /🔹 \*OBSERVACIÓN INICIAL:\*\n_Fibra cortada en troncal_/);
+    assert.match(
+      trackedUpdate,
+      /🔹 \*OBSERVACIONES DE ACTUALIZACIÓN:\*\n_Cuadrilla en sitio\n\nEmpalme en curso_/
+    );
   });
 
   it('formats cierre report including both active and finalized events using r.estado', () => {

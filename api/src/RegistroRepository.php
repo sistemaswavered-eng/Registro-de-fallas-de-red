@@ -72,6 +72,10 @@ final class RegistroRepository
                 $searchCols[] = "COALESCE(r.acciones, '') LIKE :q10 ESCAPE '!'";
                 $params[':q10'] = $likeValue;
             }
+            if (!empty($capabilities['hasObservacionActualizacion'])) {
+                $searchCols[] = "COALESCE(r.observacion_actualizacion, '') LIKE :q11 ESCAPE '!'";
+                $params[':q11'] = $likeValue;
+            }
 
             $whereClauses[] = '(' . implode(' OR ', $searchCols) . ')';
         }
@@ -205,6 +209,7 @@ final class RegistroRepository
 
                 $requestedCorr = $validated['requestedCorr'];
                 $reassigned = false;
+                $existingRows = [];
 
                 if ($requestedCorr === null) {
                     $corrNum = self::computeAndAdvanceCorrelativo($pdo, $capabilities);
@@ -213,6 +218,7 @@ final class RegistroRepository
                     if ($validated['estado'] === 'INICIO' && $existingRows !== []) {
                         $corrNum = self::computeAndAdvanceCorrelativo($pdo, $capabilities);
                         $reassigned = true;
+                        $existingRows = [];
                     } else {
                         if ($validated['estado'] === 'FINALIZACION') {
                             foreach ($existingRows as $existingRow) {
@@ -240,8 +246,77 @@ final class RegistroRepository
                     $validated['equipoMaxLength']
                 );
 
+                $isFollowUp = $validated['estado'] !== 'INICIO';
+                $inicioRow = $existingRows !== [] ? self::findInicioRow($existingRows) : null;
+                $latestRow = $existingRows !== [] ? $existingRows[count($existingRows) - 1] : null;
+
+                if ($isFollowUp && $latestRow !== null && $inicioRow !== null) {
+                    $tarjeta = $validated['tarjeta'] ?? self::pickExistingText($latestRow, $inicioRow, 'tarjeta');
+                    $pon = $validated['pon'] ?? self::pickExistingText($latestRow, $inicioRow, 'pon');
+                    $cajaNap = $validated['cajaNap'] ?? self::pickExistingText($latestRow, $inicioRow, 'caja_nap');
+                    $coordenadas = $validated['coordenadas'] ?? self::pickExistingText($latestRow, $inicioRow, 'coordenadas');
+                    $ticket = $validated['ticket'] ?? self::pickExistingText($latestRow, $inicioRow, 'ticket');
+                    $usuarios = $validated['usuarios'] ?? self::pickExistingInt($latestRow, $inicioRow, 'usuarios');
+                } else {
+                    $tarjeta = $validated['tarjeta'];
+                    $pon = $validated['pon'];
+                    $cajaNap = $validated['cajaNap'];
+                    $coordenadas = $validated['coordenadas'];
+                    $ticket = $validated['ticket'];
+                    $usuarios = $validated['usuarios'];
+                }
+
                 $idEvento = RecordMapper::formatEventId($validated['estado'], $corrNum);
                 $paddedCorr = RecordMapper::padCorrelativo($corrNum);
+
+                $observacionValue = $validated['observacion'];
+                $fechaActualizacionValue = null;
+                $observacionActualizacionValue = null;
+
+                if ($isFollowUp) {
+                    $fechaActualizacionValue = self::resolveFechaActualizacion(
+                        $validated['fechaActualizacion'],
+                        $validated['fechaAccion'],
+                        $validated['horaAccion'],
+                        (string) ($inicioRow['fecha_inicio'] ?? $validated['fechaInicio']),
+                        (string) ($inicioRow['hora_inicio'] ?? $validated['horaInicio']),
+                        $validated['createdAt']
+                    );
+
+                    if (!empty($capabilities['hasObservacionActualizacion'])) {
+                        $inicioObs = $inicioRow !== null ? trim((string) ($inicioRow['observacion'] ?? '')) : '';
+                        $observacionValue = $inicioObs !== '' ? $inicioObs : ($observacionValue !== '' ? $observacionValue : $validated['observacionActualizacion']);
+
+                        $newUpdateText = $validated['observacionActualizacion'] !== ''
+                            ? $validated['observacionActualizacion']
+                            : $validated['observacion'];
+                        if (empty($capabilities['hasAcciones']) && $validated['acciones'] !== null && $newUpdateText !== '') {
+                            $newUpdateText .= "\nAcciones implementadas: " . $validated['acciones'];
+                        }
+
+                        if ($newUpdateText !== '') {
+                            $priorUpdates = $existingRows !== []
+                                ? self::extractPriorUpdateHistory($existingRows, $inicioObs)
+                                : '';
+                            $observacionActualizacionValue = $priorUpdates !== ''
+                                ? $priorUpdates . "\n\n" . $newUpdateText
+                                : $newUpdateText;
+                        }
+                    } else {
+                        if ($validated['observacionActualizacion'] !== '') {
+                            $observacionValue = $validated['observacionActualizacion'];
+                        }
+                        if (empty($capabilities['hasAcciones']) && $validated['acciones'] !== null) {
+                            $observacionValue = $observacionValue !== ''
+                                ? $observacionValue . "\n\nAcciones implementadas: " . $validated['acciones']
+                                : 'Acciones implementadas: ' . $validated['acciones'];
+                        }
+                    }
+                } elseif (empty($capabilities['hasAcciones']) && $validated['acciones'] !== null) {
+                    $observacionValue = $observacionValue !== ''
+                        ? $observacionValue . "\n\nAcciones implementadas: " . $validated['acciones']
+                        : 'Acciones implementadas: ' . $validated['acciones'];
+                }
 
                 $columns = [
                     'id_evento' => $idEvento,
@@ -253,14 +328,14 @@ final class RegistroRepository
                     'tipo_falla_id' => $tipoFallaId,
                     'equipo_id' => $equipoId,
                     'origen' => null,
-                    'tarjeta' => $validated['tarjeta'],
-                    'pon' => $validated['pon'],
-                    'caja_nap' => $validated['cajaNap'],
-                    'coordenadas' => $validated['coordenadas'],
-                    'usuarios' => $validated['usuarios'],
-                    'ticket' => $validated['ticket'],
+                    'tarjeta' => $tarjeta,
+                    'pon' => $pon,
+                    'caja_nap' => $cajaNap,
+                    'coordenadas' => $coordenadas,
+                    'usuarios' => $usuarios,
+                    'ticket' => $ticket,
                     'tiempo_afectacion' => $validated['tiempoAfectacion'],
-                    'observacion' => $validated['observacion'],
+                    'observacion' => $observacionValue,
                 ];
 
                 if (!empty($capabilities['hasFechaAccion'])) {
@@ -274,6 +349,12 @@ final class RegistroRepository
                 }
                 if (!empty($capabilities['hasClientUid'])) {
                     $columns['client_uid'] = $validated['clientUid'];
+                }
+                if (!empty($capabilities['hasFechaActualizacion'])) {
+                    $columns['fecha_actualizacion'] = $fechaActualizacionValue;
+                }
+                if (!empty($capabilities['hasObservacionActualizacion'])) {
+                    $columns['observacion_actualizacion'] = $observacionActualizacionValue;
                 }
 
                 $colNames = array_keys($columns);
@@ -582,6 +663,10 @@ final class RegistroRepository
         );
 
         $observacion = CatalogRepository::readScalarString($input['observacion'] ?? null, 'observacion');
+        $observacionActualizacion = CatalogRepository::readScalarString(
+            $input['observacionActualizacion'] ?? $input['observacion_actualizacion'] ?? null,
+            'observacionActualizacion'
+        );
         $analistaNombreRaw = CatalogRepository::readScalarString($input['analista'] ?? null, 'analista');
 
         $missing = [];
@@ -600,7 +685,7 @@ final class RegistroRepository
         if ($equipoDesc === '' && !self::hasPositiveNumericValue($equipoId)) {
             $missing[] = 'HUB / OLT';
         }
-        if ($observacion === '') {
+        if ($observacion === '' && ($estado === 'INICIO' || $observacionActualizacion === '')) {
             $missing[] = 'Observación';
         }
 
@@ -636,6 +721,14 @@ final class RegistroRepository
         );
         $horaAccion = $horaAccionRaw !== ''
             ? self::validateSqlTime($horaAccionRaw, 'Hora de acción inválida (formato esperado HH:MM)')
+            : null;
+
+        $fechaActualizacionRaw = CatalogRepository::readScalarString(
+            $input['fechaActualizacion'] ?? $input['fecha_actualizacion'] ?? null,
+            'fechaActualizacion'
+        );
+        $fechaActualizacion = $fechaActualizacionRaw !== ''
+            ? self::validateSqlDateTime($fechaActualizacionRaw, 'Fecha de actualización inválida (formato esperado YYYY-MM-DD HH:MM)')
             : null;
 
         $usuarios = self::parseOptionalNonNegativeInt($input['usuarios'] ?? null);
@@ -688,9 +781,6 @@ final class RegistroRepository
 
         $accionesRaw = CatalogRepository::readScalarString($input['acciones'] ?? null, 'acciones');
         $acciones = $accionesRaw !== '' ? $accionesRaw : null;
-        if (empty($capabilities['hasAcciones']) && $acciones !== null) {
-            $observacion .= "\n\nAcciones implementadas: " . $acciones;
-        }
 
         $rawId = CatalogRepository::readScalarString(
             $input['id'] ?? $input['idEvento'] ?? $input['id_evento'] ?? null,
@@ -734,10 +824,137 @@ final class RegistroRepository
             'ticket' => $ticket,
             'tiempoAfectacion' => $tiempoAfectacion,
             'observacion' => $observacion,
+            'observacionActualizacion' => $observacionActualizacion,
+            'fechaActualizacion' => $fechaActualizacion,
             'acciones' => $acciones,
             'clientUid' => $clientUid,
             'createdAt' => $createdAt,
         ];
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $existingRows
+     * @return array<string, mixed>
+     */
+    private static function findInicioRow(array $existingRows): array
+    {
+        foreach ($existingRows as $row) {
+            if (strtoupper(trim((string) ($row['estado'] ?? ''))) === 'INICIO') {
+                return $row;
+            }
+        }
+        return $existingRows[0];
+    }
+
+    /**
+     * @param array<string, mixed> $latestRow
+     * @param array<string, mixed> $inicioRow
+     */
+    private static function pickExistingText(array $latestRow, array $inicioRow, string $column): ?string
+    {
+        $latest = trim((string) ($latestRow[$column] ?? ''));
+        if ($latest !== '') {
+            return $latest;
+        }
+        $inicio = trim((string) ($inicioRow[$column] ?? ''));
+        return $inicio !== '' ? $inicio : null;
+    }
+
+    /**
+     * @param array<string, mixed> $latestRow
+     * @param array<string, mixed> $inicioRow
+     */
+    private static function pickExistingInt(array $latestRow, array $inicioRow, string $column): ?int
+    {
+        foreach ([$latestRow, $inicioRow] as $row) {
+            $raw = $row[$column] ?? null;
+            if ($raw !== null && $raw !== '' && is_numeric($raw)) {
+                return (int) $raw;
+            }
+        }
+        return null;
+    }
+
+    private static function resolveFechaActualizacion(
+        ?string $explicitFechaActualizacion,
+        ?string $fechaAccion,
+        ?string $horaAccion,
+        string $fechaInicio,
+        string $horaInicio,
+        string $createdAt
+    ): string {
+        if ($explicitFechaActualizacion !== null) {
+            return $explicitFechaActualizacion;
+        }
+        if ($fechaAccion !== null && $horaAccion !== null) {
+            return $fechaAccion . ' ' . $horaAccion;
+        }
+        if ($horaAccion !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaInicio) === 1) {
+            $baseDate = $fechaInicio;
+            $normStart = self::normalizeOptionalSqlTime($horaInicio);
+            if ($normStart !== null && $horaAccion < $normStart) {
+                $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $fechaInicio);
+                if ($dt !== false) {
+                    $baseDate = $dt->modify('+1 day')->format('Y-m-d');
+                }
+            }
+            return $baseDate . ' ' . $horaAccion;
+        }
+        return $createdAt;
+    }
+
+    private static function normalizeOptionalSqlTime(string $value): ?string
+    {
+        if (preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/', trim($value), $matches) !== 1) {
+            return null;
+        }
+        return sprintf('%02d:%02d:%02d', (int) $matches[1], (int) $matches[2], isset($matches[3]) ? (int) $matches[3] : 0);
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $existingRows
+     */
+    private static function extractPriorUpdateHistory(array $existingRows, string $inicioObs): string
+    {
+        for ($i = count($existingRows) - 1; $i >= 0; $i--) {
+            $existingHistory = trim((string) ($existingRows[$i]['observacion_actualizacion'] ?? ''));
+            if ($existingHistory !== '') {
+                return $existingHistory;
+            }
+        }
+
+        $legacyEntries = [];
+        foreach ($existingRows as $row) {
+            $estado = strtoupper(trim((string) ($row['estado'] ?? '')));
+            if ($estado === 'INICIO') {
+                continue;
+            }
+            $obs = trim((string) ($row['observacion'] ?? ''));
+            if ($obs === '' || $obs === $inicioObs) {
+                continue;
+            }
+            $legacyEntries[] = $obs;
+        }
+
+        return implode("\n\n", $legacyEntries);
+    }
+
+    private static function validateSqlDateTime(string $value, string $errorMessage): string
+    {
+        $trimmed = trim($value);
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?$/', $trimmed, $m) !== 1) {
+            throw new HttpException(400, $errorMessage, 'INVALID_DATE');
+        }
+        if (!checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            throw new HttpException(400, $errorMessage, 'INVALID_DATE');
+        }
+        $hour = (int) $m[4];
+        $minute = (int) $m[5];
+        $second = isset($m[6]) ? (int) $m[6] : 0;
+        if ($hour < 0 || $hour > 23 || $minute < 0 || $minute > 59 || $second < 0 || $second > 59) {
+            throw new HttpException(400, $errorMessage, 'INVALID_TIME');
+        }
+        return sprintf('%04d-%02d-%02d %02d:%02d:%02d', (int) $m[1], (int) $m[2], (int) $m[3], $hour, $minute, $second);
     }
 
     private static function hasPositiveNumericValue(mixed $value): bool

@@ -151,6 +151,25 @@ SQL);
 }
 
 /**
+ * Creates an in-memory SQLite PDO matching base schema + 003_update_tracking_columns.sql.
+ */
+function repoTest_createTrackingSqlitePdo(bool $seed = true): PDO
+{
+    $pdo = repoTest_createBaseSqlitePdo(false);
+
+    $pdo->exec(<<<'SQL'
+ALTER TABLE registros ADD COLUMN fecha_actualizacion TEXT DEFAULT NULL;
+ALTER TABLE registros ADD COLUMN observacion_actualizacion TEXT DEFAULT NULL;
+SQL);
+
+    if ($seed) {
+        repoTest_seedBaseData($pdo);
+    }
+
+    return $pdo;
+}
+
+/**
  * @return array<string, mixed>
  */
 function repoTest_baseCapabilities(): array
@@ -160,6 +179,27 @@ function repoTest_baseCapabilities(): array
         'hasFechaAccion' => false,
         'hasCreatedAt' => false,
         'hasClientUid' => false,
+        'hasFechaActualizacion' => false,
+        'hasObservacionActualizacion' => false,
+        'hasCierresTable' => false,
+        'hasCorrelativoSeq' => false,
+        'coordenadasMaxLength' => 100,
+        'equipoDescMaxLength' => 150,
+    ];
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function repoTest_trackingCapabilities(): array
+{
+    return [
+        'hasAcciones' => false,
+        'hasFechaAccion' => false,
+        'hasCreatedAt' => false,
+        'hasClientUid' => false,
+        'hasFechaActualizacion' => true,
+        'hasObservacionActualizacion' => true,
         'hasCierresTable' => false,
         'hasCorrelativoSeq' => false,
         'coordenadasMaxLength' => 100,
@@ -450,6 +490,26 @@ test('RegistroRepository::create preserves acciones inside observacion when hasA
 
     assertSame('EV-A-0000277', $res['id']);
     assertStringContains("\n\nAcciones implementadas: Se enciende planta eléctrica", $res['data']['observacion']);
+
+    // When UI sends both initial observacion and observacionActualizacion on a base schema without new columns,
+    // follow-up row must persist the new update observation (plus acciones) instead of discarding it.
+    $resUiBase = RegistroRepository::create($pdo, [
+        'id' => 'EV-I-0000277',
+        'estado' => 'ACTUALIZACION',
+        'fecha' => '2026-12-07',
+        'hora' => '15:48',
+        'horaAccion' => '17:00',
+        'tipoFalla' => 'Falla eléctrica en el HUB',
+        'olt' => 'OLT1-N9-R1-ZONA3-MGTA',
+        'observacion' => 'Se presenta falla sin analista ni tipo',
+        'observacionActualizacion' => 'Planta operativa en respaldo',
+        'acciones' => 'Carga transferida',
+    ], $caps, 'America/Caracas');
+
+    assertSame(
+        "Planta operativa en respaldo\n\nAcciones implementadas: Carga transferida",
+        $resUiBase['data']['observacion']
+    );
 });
 
 test('RegistroRepository supports enhanced schema columns, correlativo_secuencia, and client_uid deduplication', function (): void {
@@ -650,6 +710,225 @@ test('Repositories reject non-scalar (array/bool/object) values in inputs and fi
         assertSame(400, $ex->getStatusCode());
         assertSame('INVALID_FIELD_TYPE', $ex->getErrorCode());
     }
+});
+
+test('CatalogRepository CRUD creates, updates, deletes analistas, equipos, and tipos_de_fallas and validates duplicates/limits', function (): void {
+    $pdo = repoTest_createBaseSqlitePdo();
+
+    // Analista CRUD
+    $createdAna = CatalogRepository::createAnalista($pdo, ['nombre' => 'María Pérez']);
+    assertTrue($createdAna['id'] > 0);
+    assertSame('María Pérez', $createdAna['nombre']);
+
+    // Duplicate accent-insensitive fails with 409
+    $dupAnaEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::createAnalista($pdo, ['nombre' => 'maria perez']);
+    });
+    assertSame(409, $dupAnaEx->getStatusCode());
+    assertSame('DUPLICATE_CATALOG_ITEM', $dupAnaEx->getErrorCode());
+
+    // S/A and empty rejected with 400
+    $saEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::createAnalista($pdo, ['nombre' => 'S/A']);
+    });
+    assertSame(400, $saEx->getStatusCode());
+    $emptyAnaEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::createAnalista($pdo, ['nombre' => '   ']);
+    });
+    assertSame(400, $emptyAnaEx->getStatusCode());
+
+    // Update same row with accent/casing fix succeeds
+    $updatedAna = CatalogRepository::updateAnalista($pdo, $createdAna['id'], ['nombre' => 'María José Pérez']);
+    assertSame('María José Pérez', $updatedAna['nombre']);
+
+    // Update to another existing analyst fails with 409
+    $dupUpdateAnaEx = assertThrows(HttpException::class, static function () use ($pdo, $createdAna): void {
+        CatalogRepository::updateAnalista($pdo, $createdAna['id'], ['nombre' => 'Andrés Rodríguez']);
+    });
+    assertSame(409, $dupUpdateAnaEx->getStatusCode());
+
+    // Delete analyst referenced by registro id=1 (analista_id=10) sets analista_id=NULL while preserving registro row
+    $delRefAna = CatalogRepository::deleteAnalista($pdo, 10);
+    assertTrue($delRefAna['deleted']);
+    $row1AnaId = $pdo->query('SELECT analista_id FROM registros WHERE id = 1')->fetchColumn();
+    assertNull($row1AnaId);
+
+    // Delete missing analyst throws 404
+    $notFoundAnaEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::deleteAnalista($pdo, 9999);
+    });
+    assertSame(404, $notFoundAnaEx->getStatusCode());
+
+    // Equipo CRUD
+    $createdEq = CatalogRepository::createEquipo($pdo, ['descripcion' => 'HUB-NUEVO-ESTE'], 150);
+    assertTrue($createdEq['id'] > 0);
+    assertSame('HUB-NUEVO-ESTE', $createdEq['descripcion']);
+
+    $dupEqEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::createEquipo($pdo, ['descripcion' => 'hub-nuevo-este'], 150);
+    });
+    assertSame(409, $dupEqEx->getStatusCode());
+
+    $longEqEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::createEquipo($pdo, ['descripcion' => str_repeat('E', 151)], 150);
+    });
+    assertSame(400, $longEqEx->getStatusCode());
+    assertSame('EQUIPO_TOO_LONG', $longEqEx->getErrorCode());
+
+    $updatedEq = CatalogRepository::updateEquipo($pdo, $createdEq['id'], ['descripcion' => 'HUB-NUEVO-OESTE'], 150);
+    assertSame('HUB-NUEVO-OESTE', $updatedEq['descripcion']);
+
+    $delEq = CatalogRepository::deleteEquipo($pdo, $createdEq['id']);
+    assertTrue($delEq['deleted']);
+
+    // Tipo de falla CRUD
+    $createdTipo = CatalogRepository::createTipoFalla($pdo, ['descripcion' => 'Corte de energía']);
+    assertTrue($createdTipo['id'] > 0);
+    assertSame('Corte de energía', $createdTipo['descripcion']);
+
+    $dupTipoEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::createTipoFalla($pdo, ['descripcion' => 'CORTE DE ENERGIA']);
+    });
+    assertSame(409, $dupTipoEx->getStatusCode());
+
+    $longTipoEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::createTipoFalla($pdo, ['descripcion' => str_repeat('T', 101)], 100);
+    });
+    assertSame(400, $longTipoEx->getStatusCode());
+    assertSame('VALUE_TOO_LONG', $longTipoEx->getErrorCode());
+
+    $updatedTipo = CatalogRepository::updateTipoFalla($pdo, $createdTipo['id'], ['descripcion' => 'Corte de Energía Total']);
+    assertSame('Corte de Energía Total', $updatedTipo['descripcion']);
+
+    $delTipo = CatalogRepository::deleteTipoFalla($pdo, $createdTipo['id']);
+    assertTrue($delTipo['deleted']);
+
+    // Missing ID on update throws 404
+    $missingUpdateEx = assertThrows(HttpException::class, static function () use ($pdo): void {
+        CatalogRepository::updateTipoFalla($pdo, 9999, ['descripcion' => 'Inexistente']);
+    });
+    assertSame(404, $missingUpdateEx->getStatusCode());
+});
+
+test('RegistroRepository::create duplicates base fields, preserves initial observacion, and accumulates observacion_actualizacion', function (): void {
+    $pdo = repoTest_createTrackingSqlitePdo();
+    $caps = repoTest_trackingCapabilities();
+
+    // 1) Create INICIO event
+    $inicio = RegistroRepository::create($pdo, [
+        'estado' => 'INICIO',
+        'analista' => 'Andrés Rodríguez',
+        'fecha' => '2026-12-08',
+        'hora' => '09:00',
+        'tipoFalla' => 'Falla eléctrica en el HUB',
+        'olt' => 'OLT1-N9-R1-ZONA3-MGTA',
+        'tarjeta' => '3',
+        'pon' => '12',
+        'cajaNap' => 'NAP-312',
+        'coordenadasNap' => '10.95,-63.85',
+        'usuarios' => 24,
+        'ticket' => 'TK-900',
+        'observacion' => 'Falla eléctrica inicial',
+    ], $caps, 'America/Caracas');
+
+    assertSame('Falla eléctrica inicial', $inicio['data']['observacion']);
+    assertSame('', $inicio['data']['fechaActualizacion']);
+    assertSame('', $inicio['data']['observacionActualizacion']);
+
+    // 2) First ACTUALIZACION with omitted optional fields -> server duplicates them from existing event
+    $upd1 = RegistroRepository::create($pdo, [
+        'id' => $inicio['id'],
+        'estado' => 'ACTUALIZACION',
+        'analista' => 'Kailyn Carrión',
+        'fecha' => '2026-12-08',
+        'hora' => '09:00',
+        'fechaAccion' => '2026-12-08',
+        'horaAccion' => '10:15',
+        'tipoFalla' => 'Falla eléctrica en el HUB',
+        'olt' => 'OLT1-N9-R1-ZONA3-MGTA',
+        'observacion' => 'Falla eléctrica inicial',
+        'observacionActualizacion' => 'Cuadrilla en camino',
+        'acciones' => 'Despacho de técnico',
+    ], $caps, 'America/Caracas');
+
+    assertSame('Falla eléctrica inicial', $upd1['data']['observacion']);
+    assertSame('3', $upd1['data']['tarjeta']);
+    assertSame('12', $upd1['data']['pon']);
+    assertSame('NAP-312', $upd1['data']['cajaNap']);
+    assertSame('10.95,-63.85', $upd1['data']['coordenadasNap']);
+    assertSame(24, $upd1['data']['usuarios']);
+    assertSame('TK-900', $upd1['data']['ticket']);
+    assertSame('2026-12-08 10:15:00', $upd1['data']['fechaActualizacion']);
+    assertSame("Cuadrilla en camino\nAcciones implementadas: Despacho de técnico", $upd1['data']['observacionActualizacion']);
+
+    // 3) Second ACTUALIZACION -> preserves previous update AND initial observacion
+    $upd2 = RegistroRepository::create($pdo, [
+        'id' => $inicio['id'],
+        'estado' => 'ACTUALIZACION',
+        'analista' => 'Wuilmer Pulgar',
+        'fecha' => '2026-12-08',
+        'hora' => '09:00',
+        'horaAccion' => '11:30',
+        'tipoFalla' => 'Falla eléctrica en el HUB',
+        'olt' => 'OLT1-N9-R1-ZONA3-MGTA',
+        'observacionActualizacion' => 'Planta encendida',
+    ], $caps, 'America/Caracas');
+
+    assertSame('Falla eléctrica inicial', $upd2['data']['observacion']);
+    $obsAct2 = $upd2['data']['observacionActualizacion'];
+    assertSame(
+        "Cuadrilla en camino\nAcciones implementadas: Despacho de técnico\n\nPlanta encendida",
+        $obsAct2
+    );
+    assertFalse(str_contains($obsAct2, '[2026-'));
+
+    // 4) FINALIZACION -> preserves initial observacion and all previous updates
+    $fin = RegistroRepository::create($pdo, [
+        'id' => $inicio['id'],
+        'estado' => 'FINALIZACION',
+        'fecha' => '2026-12-08',
+        'hora' => '09:00',
+        'fechaAccion' => '2026-12-09',
+        'horaAccion' => '01:05',
+        'tipoFalla' => 'Falla eléctrica en el HUB',
+        'olt' => 'OLT1-N9-R1-ZONA3-MGTA',
+        'observacionActualizacion' => 'Servicio restablecido',
+    ], $caps, 'America/Caracas');
+
+    assertSame('Falla eléctrica inicial', $fin['data']['observacion']);
+    assertSame('2026-12-09 01:05:00', $fin['data']['fechaActualizacion']);
+    $obsFin = $fin['data']['observacionActualizacion'];
+    assertSame(
+        "Cuadrilla en camino\nAcciones implementadas: Despacho de técnico\n\nPlanta encendida\n\nServicio restablecido",
+        $obsFin
+    );
+
+    // 5) Search via RegistroRepository::list matches observacion_actualizacion
+    $found = RegistroRepository::list($pdo, ['q' => 'Planta encendida'], $caps, 'America/Caracas');
+    assertTrue(count($found['data']) >= 2);
+
+    // 6) Legacy event migration on new update (prior legacy EV-I + EV-A with NULL observacion_actualizacion)
+    $pdo->exec("
+        INSERT INTO registros (id, id_evento, estado, analista_id, fecha_inicio, hora_inicio, hora_accion, tipo_falla_id, equipo_id, observacion, fecha_actualizacion, observacion_actualizacion)
+        VALUES
+        (500, 'EV-I-0000500', 'INICIO', 2, '2026-12-06', '10:00:00', NULL, 1, 7, 'Inicio legacy', NULL, NULL),
+        (501, 'EV-A-0000500', 'ACTUALIZACION', 5, '2026-12-06', '10:00:00', '11:20:00', 1, 7, 'Seguimiento legacy', NULL, NULL)
+    ");
+    $legacyUpd = RegistroRepository::create($pdo, [
+        'id' => 'EV-I-0000500',
+        'estado' => 'ACTUALIZACION',
+        'analista' => 'Valentina Noriega',
+        'fecha' => '2026-12-06',
+        'hora' => '10:00',
+        'fechaAccion' => '2026-12-08',
+        'horaAccion' => '14:00',
+        'tipoFalla' => 'Afectación OLT',
+        'olt' => 'OLT1-N9-R1-ZONA3-MGTA',
+        'observacionActualizacion' => 'Nueva nota post-migración',
+    ], $caps, 'America/Caracas');
+
+    assertSame('Inicio legacy', $legacyUpd['data']['observacion']);
+    assertSame("Seguimiento legacy\n\nNueva nota post-migración", $legacyUpd['data']['observacionActualizacion']);
 });
 
 // Optional live MySQL integration check when TEST_MYSQL_DSN is configured

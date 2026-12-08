@@ -66,6 +66,9 @@ export function formatTicketText(record) {
   if (record.estado !== 'INICIO' && record.horaAccion) {
     body += `\n${bullet} *HORA ${record.estado}:* ${record.horaAccion}`;
   }
+  if (record.estado !== 'INICIO' && record.fechaActualizacion) {
+    body += `\n${bullet} *FECHA ACTUALIZACIÓN:* ${record.fechaActualizacion}`;
+  }
   if (record.tarjeta) body += `\n${bullet} *TARJETA:* ${record.tarjeta}`;
   if (record.pon) body += `\n${bullet} *PON:* ${record.pon}`;
   if (record.cajaNap) body += `\n${bullet} *CAJA NAP:* ${record.cajaNap}`;
@@ -76,7 +79,16 @@ export function formatTicketText(record) {
   }
   if (record.ticket) body += `\n${bullet} *TICKET:* ${record.ticket}`;
 
-  body += `\n\n${bullet} *OBSERVACIÓN:*\n_${record.observacion}_`;
+  const updateObs = String(record.observacionActualizacion ?? '').trim();
+  const initialObs = String(record.observacionInicial || record.observacion || '').trim();
+  if (updateObs) {
+    if (initialObs) {
+      body += `\n\n${bullet} *OBSERVACIÓN INICIAL:*\n_${initialObs}_`;
+    }
+    body += `\n\n${bullet} *OBSERVACIONES DE ACTUALIZACIÓN:*\n_${updateObs}_`;
+  } else {
+    body += `\n\n${bullet} *OBSERVACIÓN:*\n_${record.observacion}_`;
+  }
   if (record.acciones) {
     body += `\n\n${bullet} *ACCIONES IMPLEMENTADAS:*\n_${record.acciones}_`;
   }

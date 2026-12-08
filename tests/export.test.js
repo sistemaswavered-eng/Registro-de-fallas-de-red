@@ -86,6 +86,8 @@ describe('export domain logic', () => {
         'Ticket',
         'Tiempo Afectación',
         'Observación',
+        'Fecha Actualización',
+        'Observación Actualización',
         'Acciones',
         'Timestamp',
       ]
@@ -159,6 +161,8 @@ describe('export domain logic', () => {
         tipoFalla: 'Avería; Fibra',
         olt: 'HUB-CARUPANO',
         observacion: 'Corte "principal"\nen poste',
+        fechaActualizacion: '2026-12-07 10:15:00',
+        observacionActualizacion: 'Actualización 1',
         usuarios: 15,
       },
     ]);
@@ -168,6 +172,8 @@ describe('export domain logic', () => {
     assert.equal(lines[0], EXPORT_COLUMNS.map((c) => c.label).join(';'));
     assert.match(csv, /"Avería; Fibra"/);
     assert.match(csv, /"Corte ""principal""\nen poste"/);
+    assert.match(csv, /2026-12-07 10:15:00/);
+    assert.match(csv, /Actualización 1/);
   });
 
   it('builds pretty-printed JSON preserving all records in descending order', () => {

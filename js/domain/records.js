@@ -63,6 +63,8 @@ export function normalizeRecord(raw = {}) {
     tiempoAfectacion: safeRaw.tiempoAfectacion || '',
     observacion: safeRaw.observacion || '',
     acciones: safeRaw.acciones || '',
+    fechaActualizacion: safeRaw.fechaActualizacion || '',
+    observacionActualizacion: safeRaw.observacionActualizacion || '',
     timestamp: safeRaw.timestamp || '',
     tipoRegistro: safeRaw.tipoRegistro || safeRaw.estado || '',
   };
@@ -118,6 +120,22 @@ export function consolidateEvents(rows) {
       new Set(sorted.map((x) => x.timestamp)).size !== sorted.length;
     const fechaFinal =
       last.estado === 'FINALIZACION' ? (last.timestamp || '').slice(0, 10) : '';
+    const observacionInicial = String(base?.observacion ?? '').trim();
+    const hasTrackedUpdates = sorted.some((item) =>
+      Boolean(String(item?.observacionActualizacion ?? '').trim())
+    );
+    let observacionActualizacion = String(last?.observacionActualizacion ?? '').trim();
+    if (!observacionActualizacion && sorted.length > 1) {
+      const legacyEntries = [];
+      for (const item of sorted) {
+        const est = String(item?.estado || item?.tipoRegistro || '').trim().toUpperCase();
+        if (est === 'INICIO') continue;
+        const obs = String(item?.observacion ?? '').trim();
+        if (!obs || obs === observacionInicial) continue;
+        legacyEntries.push(obs);
+      }
+      observacionActualizacion = legacyEntries.join('\n\n');
+    }
 
     return {
       ...base,
@@ -126,6 +144,12 @@ export function consolidateEvents(rows) {
       hora: last.hora || base.hora,
       tipoFalla: last.tipoFalla || base.tipoFalla,
       olt: last.olt || base.olt,
+      observacion: hasTrackedUpdates
+        ? (observacionInicial || last.observacion || '')
+        : (last.observacion || base.observacion || ''),
+      observacionInicial,
+      fechaActualizacion: last.fechaActualizacion || '',
+      observacionActualizacion,
       corr,
       n: sorted.length,
       dup,
@@ -356,6 +380,8 @@ export function filterTicketEvents(events, query = '') {
       ev.estado,
       ev.fecha,
       ev.observacion,
+      ev.observacionInicial,
+      ev.observacionActualizacion,
     ]
       .filter(Boolean)
       .some((field) => String(field).toLowerCase().includes(normalized))

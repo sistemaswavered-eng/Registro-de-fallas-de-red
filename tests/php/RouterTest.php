@@ -455,3 +455,121 @@ test('Router::dispatch handles GET/POST /cierres before and after migration', fu
     assertSame(400, $badRegistrosFilter['status']);
     assertSame('INVALID_FIELD_TYPE', $badRegistrosFilter['body']['code']);
 });
+
+test('Router::dispatch handles catalog CRUD endpoints GET/POST /catalogs/{resource} and PUT/DELETE /catalogs/{resource}/{id}', function (): void {
+    $pdo = routerTest_createBasePdo();
+    $caps = routerTest_baseCapabilities();
+    $config = routerTest_defaultConfig();
+
+    // OPTIONS preflight
+    $optCollection = Router::dispatch('OPTIONS', '/catalogs/analistas', [], null, $pdo, $config, $caps);
+    assertSame(204, $optCollection['status']);
+    $optItem = Router::dispatch('OPTIONS', '/catalogs/analistas/2', [], null, $pdo, $config, $caps);
+    assertSame(204, $optItem['status']);
+
+    // GET /catalogs/analistas
+    $listAna = Router::dispatch('GET', '/catalogs/analistas', [], null, $pdo, $config, $caps);
+    assertSame(200, $listAna['status']);
+    assertSame(2, count($listAna['body']['data']));
+
+    // POST /catalogs/analistas (null body -> 400 INVALID_JSON)
+    $nullPost = Router::dispatch('POST', '/catalogs/analistas', [], null, $pdo, $config, $caps);
+    assertSame(400, $nullPost['status']);
+    assertSame('INVALID_JSON', $nullPost['body']['code']);
+
+    // POST /catalogs/analistas -> 201
+    $createdAna = Router::dispatch('POST', '/catalogs/analistas', [], ['nombre' => 'Carlos Ruiz'], $pdo, $config, $caps);
+    assertSame(201, $createdAna['status']);
+    assertSame(true, $createdAna['body']['ok']);
+    assertSame('Carlos Ruiz', $createdAna['body']['data']['nombre']);
+    $anaId = $createdAna['body']['data']['id'];
+
+    // Duplicate POST -> 409
+    $dupAna = Router::dispatch('POST', '/catalogs/analistas', [], ['nombre' => 'carlos ruiz'], $pdo, $config, $caps);
+    assertSame(409, $dupAna['status']);
+    assertSame('DUPLICATE_CATALOG_ITEM', $dupAna['body']['code']);
+
+    // PUT /catalogs/analistas/{id} -> 200
+    $updatedAna = Router::dispatch('PUT', "/catalogs/analistas/{$anaId}", [], ['nombre' => 'Carlos A. Ruiz'], $pdo, $config, $caps);
+    assertSame(200, $updatedAna['status']);
+    assertSame('Carlos A. Ruiz', $updatedAna['body']['data']['nombre']);
+
+    // DELETE /catalogs/analistas/{id} -> 200
+    $deletedAna = Router::dispatch('DELETE', "/catalogs/analistas/{$anaId}", [], null, $pdo, $config, $caps);
+    assertSame(200, $deletedAna['status']);
+    assertSame(true, $deletedAna['body']['deleted']);
+
+    // Equipos & Tipos de falla CRUD via Router
+    $createdEq = Router::dispatch('POST', '/catalogs/equipos', [], ['descripcion' => 'HUB-PRUEBA'], $pdo, $config, $caps);
+    assertSame(201, $createdEq['status']);
+    $eqId = $createdEq['body']['data']['id'];
+    $updatedEq = Router::dispatch('PUT', "/catalogs/equipos/{$eqId}", [], ['descripcion' => 'HUB-PRUEBA-2'], $pdo, $config, $caps);
+    assertSame(200, $updatedEq['status']);
+    assertSame('HUB-PRUEBA-2', $updatedEq['body']['data']['descripcion']);
+    $deletedEq = Router::dispatch('DELETE', "/catalogs/equipos/{$eqId}", [], null, $pdo, $config, $caps);
+    assertSame(200, $deletedEq['status']);
+
+    $createdTipo = Router::dispatch('POST', '/catalogs/tipos-falla', [], ['descripcion' => 'Falla Fibra'], $pdo, $config, $caps);
+    assertSame(201, $createdTipo['status']);
+    $tipoId = $createdTipo['body']['data']['id'];
+    $updatedTipo = Router::dispatch('PUT', "/catalogs/tipos-falla/{$tipoId}", [], ['descripcion' => 'Falla Fibra Óptica'], $pdo, $config, $caps);
+    assertSame(200, $updatedTipo['status']);
+    $deletedTipo = Router::dispatch('DELETE', "/catalogs/tipos-falla/{$tipoId}", [], null, $pdo, $config, $caps);
+    assertSame(200, $deletedTipo['status']);
+
+    // Error handling: invalid ID, missing ID (404), unsupported methods (405), unknown resource (404)
+    $badId = Router::dispatch('DELETE', '/catalogs/analistas/abc', [], null, $pdo, $config, $caps);
+    assertSame(400, $badId['status']);
+    assertSame('INVALID_ID', $badId['body']['code']);
+
+    $missingId = Router::dispatch('PUT', '/catalogs/equipos/99999', [], ['descripcion' => 'X'], $pdo, $config, $caps);
+    assertSame(404, $missingId['status']);
+
+    $badMethodItem = Router::dispatch('GET', '/catalogs/analistas/2', [], null, $pdo, $config, $caps);
+    assertSame(405, $badMethodItem['status']);
+    assertSame('METHOD_NOT_ALLOWED', $badMethodItem['body']['code']);
+
+    $badMethodCol = Router::dispatch('DELETE', '/catalogs/equipos', [], null, $pdo, $config, $caps);
+    assertSame(405, $badMethodCol['status']);
+    assertSame('METHOD_NOT_ALLOWED', $badMethodCol['body']['code']);
+
+    $unknownRes = Router::dispatch('POST', '/catalogs/otros', [], ['nombre' => 'X'], $pdo, $config, $caps);
+    assertSame(404, $unknownRes['status']);
+});
+
+test('Router::dispatch persists and returns observacionActualizacion and fechaActualizacion on follow-ups', function (): void {
+    $pdo = routerTest_createBasePdo();
+    $pdo->exec('ALTER TABLE registros ADD COLUMN fecha_actualizacion TEXT DEFAULT NULL');
+    $pdo->exec('ALTER TABLE registros ADD COLUMN observacion_actualizacion TEXT DEFAULT NULL');
+    $caps = array_merge(routerTest_baseCapabilities(), [
+        'hasFechaActualizacion' => true,
+        'hasObservacionActualizacion' => true,
+    ]);
+    $config = routerTest_defaultConfig();
+
+    $postUpdate = Router::dispatch('POST', '/registros', [], [
+        'id' => 'EV-I-0000155',
+        'estado' => 'ACTUALIZACION',
+        'analista' => 'Andrés Rodríguez',
+        'fecha' => '2026-11-20',
+        'hora' => '16:36',
+        'fechaAccion' => '2026-11-20',
+        'horaAccion' => '18:00',
+        'tipoFalla' => 'Falla eléctrica en el HUB',
+        'olt' => 'HUB-VISTA-HERMOSA-CORPOELEC',
+        'observacionActualizacion' => 'Cuadrilla revisando planta',
+    ], $pdo, $config, $caps);
+
+    assertSame(201, $postUpdate['status']);
+    assertSame('Se presenta falla eléctrica en el HUB', $postUpdate['body']['data']['observacion']);
+    assertSame('2026-11-20 18:00:00', $postUpdate['body']['data']['fechaActualizacion']);
+    assertSame(
+        'Cuadrilla revisando planta',
+        $postUpdate['body']['data']['observacionActualizacion']
+    );
+
+    $history = Router::dispatch('GET', '/registros/0000155', [], null, $pdo, $config, $caps);
+    assertSame(200, $history['status']);
+    assertSame(2, count($history['body']['data']));
+    assertSame('Se presenta falla eléctrica en el HUB', $history['body']['data'][1]['observacion']);
+});

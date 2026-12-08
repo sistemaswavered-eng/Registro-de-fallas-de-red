@@ -226,3 +226,84 @@ export async function fetchCierres(apiBase, fetchImpl = globalThis.fetch) {
     migrationRequired: Boolean(body?.migrationRequired),
   };
 }
+
+const VALID_CATALOG_RESOURCES = new Set(['analistas', 'equipos', 'tipos-falla']);
+
+function normalizeCatalogResource(resource) {
+  const clean = String(resource ?? '').trim();
+  if (!VALID_CATALOG_RESOURCES.has(clean)) {
+    throw new ApiError(`Recurso de catálogo inválido: ${clean}`, {
+      status: 400,
+      code: 'INVALID_CATALOG_RESOURCE',
+    });
+  }
+  return clean;
+}
+
+/**
+ * Creates a catalog item via POST /catalogs/{resource}.
+ */
+export async function createCatalogItem(
+  apiBase,
+  resource,
+  payload,
+  fetchImpl = globalThis.fetch
+) {
+  const validResource = normalizeCatalogResource(resource);
+  const url = buildApiUrl(apiBase, `/catalogs/${validResource}`);
+  const { body } = await requestJson(
+    url,
+    { method: 'POST', body: payload ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    data: body?.data ?? null,
+  };
+}
+
+/**
+ * Updates a catalog item via PUT /catalogs/{resource}/{id}.
+ */
+export async function updateCatalogItem(
+  apiBase,
+  resource,
+  id,
+  payload,
+  fetchImpl = globalThis.fetch
+) {
+  const validResource = normalizeCatalogResource(resource);
+  const url = buildApiUrl(apiBase, `/catalogs/${validResource}/${encodeURIComponent(id)}`);
+  const { body } = await requestJson(
+    url,
+    { method: 'PUT', body: payload ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    data: body?.data ?? null,
+  };
+}
+
+/**
+ * Deletes a catalog item via DELETE /catalogs/{resource}/{id}.
+ */
+export async function deleteCatalogItem(
+  apiBase,
+  resource,
+  id,
+  fetchImpl = globalThis.fetch
+) {
+  const validResource = normalizeCatalogResource(resource);
+  const url = buildApiUrl(apiBase, `/catalogs/${validResource}/${encodeURIComponent(id)}`);
+  const { body } = await requestJson(
+    url,
+    { method: 'DELETE' },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    id: body?.id ?? id,
+    deleted: body?.deleted !== false,
+  };
+}

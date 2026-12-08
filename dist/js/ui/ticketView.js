@@ -40,9 +40,24 @@ export function closeTicketModal() {
   $('ticketModal').classList.remove('show');
 }
 
-export function openTicketModal({ title, subtitle, text }) {
+export function openTicketModal({
+  title,
+  subtitle,
+  text,
+  initialObs = '',
+  updateDate = '',
+  updateObs = '',
+}) {
   $('tmTitle').textContent = title;
   $('tmBase').textContent = subtitle || '';
+  const cleanInit = String(initialObs || '').trim();
+  const cleanUpd = String(updateObs || '').trim();
+  const cleanDate = String(updateDate || '').trim();
+  if ($('tmInitObs')) $('tmInitObs').textContent = cleanInit;
+  if ($('tmUpdateDate')) $('tmUpdateDate').textContent = cleanDate;
+  if ($('tmUpdateObs')) $('tmUpdateObs').textContent = cleanUpd;
+  $('tmUpdateObsWrap')?.classList.toggle('is-hidden', !cleanUpd);
+  $('tmHistory')?.classList.toggle('is-hidden', !cleanInit && !cleanUpd);
   $('mPrev').textContent = text;
   $('ticketModal').classList.add('show');
 }
@@ -50,12 +65,18 @@ export function openTicketModal({ title, subtitle, text }) {
 export function showDirectTicket(text, record = null) {
   store.selCorr = record?.corr || null;
   renderTicketTable();
+  const consolidated = record?.corr
+    ? getConsolidated().find((x) => x.corr === record.corr) || record
+    : record;
   openTicketModal({
     title: record ? `Ticket · ${record.id}` : 'Ticket generado',
     subtitle: record
       ? `${record.tipoFalla} en ${record.olt} · ${getFriendlyStatusLabel(record.estado)}`
       : 'Listo para copiar o enviar',
     text,
+    initialObs: consolidated?.observacionInicial || consolidated?.observacion || '',
+    updateDate: consolidated?.fechaActualizacion || '',
+    updateObs: consolidated?.observacionActualizacion || '',
   });
 }
 
@@ -68,6 +89,9 @@ export function openTicketFor(corr) {
     title: `Ticket · ${record.id}`,
     subtitle: `${record.tipoFalla} en ${record.olt} · ${getFriendlyStatusLabel(record.estado)}`,
     text: formatTicketText(record),
+    initialObs: record.observacionInicial || record.observacion || '',
+    updateDate: record.fechaActualizacion || '',
+    updateObs: record.observacionActualizacion || '',
   });
   return true;
 }

@@ -10,6 +10,9 @@ final class Router
     private const STATIC_ROUTES = [
         '/health' => ['GET'],
         '/catalogs' => ['GET'],
+        '/catalogs/analistas' => ['GET', 'POST'],
+        '/catalogs/equipos' => ['GET', 'POST'],
+        '/catalogs/tipos-falla' => ['GET', 'POST'],
         '/stats' => ['GET'],
         '/next-id' => ['GET'],
         '/registros' => ['GET', 'POST'],
@@ -193,9 +196,15 @@ final class Router
         $routePath = self::trimTrailingSlash(self::normalizeSlashes($path));
 
         $corrParam = null;
+        $catalogResource = null;
+        $catalogIdParam = null;
         $allowedMethods = self::STATIC_ROUTES[$routePath] ?? null;
 
-        if ($allowedMethods === null && preg_match('#^/registros/([^/]+)$#', $routePath, $matches) === 1) {
+        if ($allowedMethods === null && preg_match('#^/catalogs/(analistas|equipos|tipos-falla)/([^/]+)$#', $routePath, $catalogMatches) === 1) {
+            $allowedMethods = ['PUT', 'DELETE'];
+            $catalogResource = $catalogMatches[1];
+            $catalogIdParam = $catalogMatches[2];
+        } elseif ($allowedMethods === null && preg_match('#^/registros/([^/]+)$#', $routePath, $matches) === 1) {
             $allowedMethods = ['GET'];
             $corrParam = $matches[1];
         }
@@ -244,6 +253,87 @@ final class Router
                     'body' => [
                         'ok' => true,
                         'data' => CatalogRepository::getAll($pdo),
+                    ],
+                ];
+            }
+
+            if (preg_match('#^/catalogs/(analistas|equipos|tipos-falla)$#', $routePath, $staticCatalogMatch) === 1) {
+                $resource = $staticCatalogMatch[1];
+                if ($httpMethod === 'GET') {
+                    $allCatalogs = CatalogRepository::getAll($pdo);
+                    $key = $resource === 'tipos-falla' ? 'tiposFalla' : $resource;
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'data' => $allCatalogs[$key],
+                        ],
+                    ];
+                }
+
+                if ($body === null) {
+                    return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                }
+
+                $created = match ($resource) {
+                    'analistas' => CatalogRepository::createAnalista($pdo, $body),
+                    'equipos' => CatalogRepository::createEquipo(
+                        $pdo,
+                        $body,
+                        isset($getCapabilities()['equipoDescMaxLength']) ? (int) $getCapabilities()['equipoDescMaxLength'] : 150
+                    ),
+                    'tipos-falla' => CatalogRepository::createTipoFalla($pdo, $body),
+                };
+
+                return [
+                    'status' => 201,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $created,
+                    ],
+                ];
+            }
+
+            if ($catalogResource !== null && $catalogIdParam !== null) {
+                $itemId = CatalogRepository::parseRequiredPositiveId($catalogIdParam, 'El ID del catálogo es inválido', 'INVALID_ID');
+
+                if ($httpMethod === 'PUT') {
+                    if ($body === null) {
+                        return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                    }
+
+                    $updated = match ($catalogResource) {
+                        'analistas' => CatalogRepository::updateAnalista($pdo, $itemId, $body),
+                        'equipos' => CatalogRepository::updateEquipo(
+                            $pdo,
+                            $itemId,
+                            $body,
+                            isset($getCapabilities()['equipoDescMaxLength']) ? (int) $getCapabilities()['equipoDescMaxLength'] : 150
+                        ),
+                        'tipos-falla' => CatalogRepository::updateTipoFalla($pdo, $itemId, $body),
+                    };
+
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'data' => $updated,
+                        ],
+                    ];
+                }
+
+                $deleted = match ($catalogResource) {
+                    'analistas' => CatalogRepository::deleteAnalista($pdo, $itemId),
+                    'equipos' => CatalogRepository::deleteEquipo($pdo, $itemId),
+                    'tipos-falla' => CatalogRepository::deleteTipoFalla($pdo, $itemId),
+                };
+
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'id' => $deleted['id'],
+                        'deleted' => true,
                     ],
                 ];
             }

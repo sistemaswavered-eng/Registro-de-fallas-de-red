@@ -11,6 +11,7 @@ import {
 import { initCierreView, prepareCierre, refreshCierreEvents } from './ui/cierreView.js';
 import { $, showToast } from './ui/dom.js';
 import { initExportView, updateExportSummary } from './ui/exportView.js';
+import { initGestionView, renderGestionView } from './ui/gestionView.js';
 import {
   initLiveView,
   renderLiveList,
@@ -40,6 +41,7 @@ const PAGE_TITLES = {
   ticket: 'Tickets',
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
+  gestion: 'Gestión de catálogos',
 };
 
 function updateTopbarDate() {
@@ -89,6 +91,9 @@ function navigateTo(pageName) {
     prepareCierre();
   } else if (pageName === 'export') {
     updateExportSummary();
+  } else if (pageName === 'gestion') {
+    renderGestionView();
+    loadCatalogsFromApi();
   }
   closeMobileMenu();
   window.scrollTo(0, 0);
@@ -126,12 +131,14 @@ export async function loadCatalogsFromApi() {
     const catalogs = await fetchCatalogs(requestApiBase);
     if (store.apiBaseUrl !== requestApiBase) return;
     setCatalogs(catalogs);
-    populateCatalogSelects(store.catalogs);
+    populateCatalogSelects(store.catalogs, { allowEmpty: true });
     populateOlts(store.rows, store.catalogs.equipos);
+    renderGestionView();
   } catch {
     if (hasCatalogData(store.catalogs)) {
       populateCatalogSelects(store.catalogs);
       populateOlts(store.rows, store.catalogs.equipos);
+      renderGestionView();
     }
   }
 }
@@ -261,6 +268,14 @@ export function bootstrap() {
   initTicketView();
   initCierreView();
   initExportView();
+  initGestionView({
+    onCatalogMutated: async ({ shouldResyncRows = false } = {}) => {
+      await loadCatalogsFromApi();
+      if (shouldResyncRows) {
+        await sync(true, { manual: false });
+      }
+    },
+  });
 
   initSheetModal({
     onSaved: (savedRecord) => {

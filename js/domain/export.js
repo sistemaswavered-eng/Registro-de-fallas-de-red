@@ -15,6 +15,8 @@ export const EXPORT_COLUMNS = [
   { key: 'ticket', label: 'Ticket' },
   { key: 'tiempoAfectacion', label: 'Tiempo Afectación' },
   { key: 'observacion', label: 'Observación' },
+  { key: 'fechaActualizacion', label: 'Fecha Actualización' },
+  { key: 'observacionActualizacion', label: 'Observación Actualización' },
   { key: 'acciones', label: 'Acciones' },
   { key: 'timestamp', label: 'Timestamp' },
 ];

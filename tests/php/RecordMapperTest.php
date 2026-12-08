@@ -278,6 +278,28 @@ test('RecordMapper::deriveTimestamp uses explicit fecha_accion when available wi
     assertSame('2026-12-06T10:15:00-04:00', $ts);
 });
 
+test('RecordMapper::deriveTimestamp uses fecha_actualizacion on follow-up rows when created_at is absent', function (): void {
+    $ts = RecordMapper::deriveTimestamp([
+        'estado' => 'ACTUALIZACION',
+        'fecha_inicio' => '2026-12-05',
+        'hora_inicio' => '08:00:00',
+        'hora_accion' => '16:45:00',
+        'fecha_actualizacion' => '2026-12-08 16:45:00',
+    ], 'America/Caracas');
+
+    assertSame('2026-12-08T16:45:00-04:00', $ts);
+
+    $tsWithoutHoraAccion = RecordMapper::deriveTimestamp([
+        'estado' => 'ACTUALIZACION',
+        'fecha_inicio' => '2026-12-05',
+        'hora_inicio' => '08:00:00',
+        'hora_accion' => null,
+        'fecha_actualizacion' => '2026-12-08 17:10:00',
+    ], 'America/Caracas');
+
+    assertSame('2026-12-08T17:10:00-04:00', $tsWithoutHoraAccion);
+});
+
 test('RecordMapper::mapRowToFrontend maps fields accurately, preserves usuarios=0, handles nulls, and omits origen', function (): void {
     $rowZeroUsers = [
         'id' => '37',
@@ -366,7 +388,16 @@ test('RecordMapper::mapRowToFrontend maps fields accurately, preserves usuarios=
     assertSame('', $mappedNulls['acciones']);
     assertSame('2026-12-08T08:18:00-04:00', $mappedNulls['timestamp']);
     assertSame('FINALIZACION', $mappedNulls['tipoRegistro']);
+    assertSame('', $mappedNulls['fechaActualizacion']);
+    assertSame('', $mappedNulls['observacionActualizacion']);
     assertArrayNotHasKey('origen', $mappedNulls);
+
+    $rowWithTracking = $rowWithNulls;
+    $rowWithTracking['fecha_actualizacion'] = '2026-12-08 08:18:00';
+    $rowWithTracking['observacion_actualizacion'] = '[2026-12-08 08:18 · FINALIZACION] Servicios operativos';
+    $mappedTracking = RecordMapper::mapRowToFrontend($rowWithTracking, 'America/Caracas');
+    assertSame('2026-12-08 08:18:00', $mappedTracking['fechaActualizacion']);
+    assertSame('[2026-12-08 08:18 · FINALIZACION] Servicios operativos', $mappedTracking['observacionActualizacion']);
 });
 
 test('Database and SchemaInspector classes are loadable with expected public methods', function (): void {

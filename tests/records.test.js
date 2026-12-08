@@ -69,6 +69,8 @@ describe('records domain logic', () => {
     assert.equal(normalized.usuarios, 0);
     assert.equal(normalized.observacion, '');
     assert.equal(normalized.acciones, '');
+    assert.equal(normalized.fechaActualizacion, '');
+    assert.equal(normalized.observacionActualizacion, '');
     assert.equal(normalized.coordenadasNap, '');
 
     const withNullIds = normalizeRecord({
@@ -242,8 +244,66 @@ describe('records domain logic', () => {
     assert.equal(ev.dup, true);
     assert.equal(ev.dbId, 392);
     assert.equal(ev.observacion, 'Se restablece servicio en el HUB (392).');
+    assert.equal(ev.observacionInicial, 'Laborando bajo respaldo de batería (388).');
+    assert.match(ev.observacionActualizacion, /Continúa sin servicio eléctrico\./);
+    assert.doesNotMatch(ev.observacionActualizacion, /^\[2026-/);
     assert.equal(ev.tipoFalla, 'Corte eléctrico Corpoelec');
     assert.equal(ev.olt, 'HUB-VISTA-HERMOSA-CORPOELEC');
+  });
+
+  it('consolidates tracked updates preserving observacionInicial, observacionActualizacion, and fechaActualizacion', () => {
+    const rows = [
+      normalizeRecord({
+        dbId: 410,
+        id: 'EV-I-0000300',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-08',
+        hora: '09:00',
+        timestamp: '2026-12-08T09:00:00-04:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Fibra cortada en troncal',
+      }),
+      normalizeRecord({
+        dbId: 411,
+        id: 'EV-A-0000300',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        fecha: '2026-12-08',
+        hora: '09:00',
+        horaAccion: '10:30',
+        fechaActualizacion: '2026-12-08 10:30:00',
+        timestamp: '2026-12-08T10:30:00-04:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Fibra cortada en troncal',
+        observacionActualizacion: 'Cuadrilla en sitio',
+      }),
+      normalizeRecord({
+        dbId: 412,
+        id: 'EV-A-0000300',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        fecha: '2026-12-08',
+        hora: '09:00',
+        horaAccion: '11:45',
+        fechaActualizacion: '2026-12-08 11:45:00',
+        timestamp: '2026-12-08T11:45:00-04:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Fibra cortada en troncal',
+        observacionActualizacion: 'Cuadrilla en sitio\n\nEmpalme en curso',
+      }),
+    ];
+
+    const consolidated = consolidateEvents(rows);
+    assert.equal(consolidated.length, 1);
+    const ev = consolidated[0];
+    assert.equal(ev.observacionInicial, 'Fibra cortada en troncal');
+    assert.equal(ev.observacion, 'Fibra cortada en troncal');
+    assert.equal(ev.fechaActualizacion, '2026-12-08 11:45:00');
+    assert.equal(ev.observacionActualizacion, 'Cuadrilla en sitio\n\nEmpalme en curso');
   });
 
   it('calculates next correlativo safely ignoring malformed ids', () => {
@@ -366,6 +426,19 @@ describe('records domain logic', () => {
     assert.deepEqual(
       filterTicketEvents(events, '0000011').map((e) => e.id),
       ['EV-A-0000011']
+    );
+    assert.deepEqual(
+      filterTicketEvents(
+        [
+          {
+            id: 'EV-A-0000012',
+            observacionInicial: 'Inicio corte',
+            observacionActualizacion: 'Empalme completado',
+          },
+        ],
+        'empalme'
+      ).map((e) => e.id),
+      ['EV-A-0000012']
     );
     assert.deepEqual(filterTicketEvents(events, 'inexistente'), []);
   });

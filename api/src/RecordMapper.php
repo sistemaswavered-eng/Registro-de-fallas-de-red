@@ -106,6 +106,17 @@ final class RecordMapper
             }
         }
 
+        $estado = strtoupper(trim((string) ($row['estado'] ?? '')));
+        if ($estado !== 'INICIO') {
+            $fechaActualizacion = trim((string) ($row['fecha_actualizacion'] ?? ''));
+            if ($fechaActualizacion !== '') {
+                $updateDt = self::parseTimestampString($fechaActualizacion, $tz);
+                if ($updateDt !== null) {
+                    return $updateDt->format(DateTimeInterface::ATOM);
+                }
+            }
+        }
+
         $fechaInicio = trim((string) ($row['fecha_inicio'] ?? ''));
         $startTime = self::normalizeFullTime(isset($row['hora_inicio']) ? (string) $row['hora_inicio'] : null) ?? '00:00:00';
         $startDt = $fechaInicio !== '' ? self::parseTimestampString($fechaInicio . ' ' . $startTime, $tz) : null;
@@ -114,7 +125,6 @@ final class RecordMapper
             return (new DateTimeImmutable('now', $tz))->format(DateTimeInterface::ATOM);
         }
 
-        $estado = strtoupper(trim((string) ($row['estado'] ?? '')));
         $actionTime = self::normalizeFullTime(isset($row['hora_accion']) ? (string) $row['hora_accion'] : null);
 
         if ($estado === 'INICIO' || $actionTime === null) {
@@ -197,6 +207,8 @@ final class RecordMapper
             'tiempoAfectacion' => (string) ($row['tiempo_afectacion'] ?? ''),
             'observacion' => (string) ($row['observacion'] ?? ''),
             'acciones' => (string) ($row['acciones'] ?? ''),
+            'fechaActualizacion' => (string) ($row['fecha_actualizacion'] ?? ''),
+            'observacionActualizacion' => (string) ($row['observacion_actualizacion'] ?? ''),
             'timestamp' => self::deriveTimestamp($row, $timezone),
             'tipoRegistro' => $estado,
         ];

@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import {
   ApiError,
   buildApiUrl,
+  createCatalogItem,
   createRegistro,
+  deleteCatalogItem,
   fetchCatalogs,
   fetchCierres,
   fetchHealth,
   fetchRegistros,
   saveCierreJornada,
+  updateCatalogItem,
 } from '../js/services/api.js';
 
 describe('buildApiUrl', () => {
@@ -376,5 +379,126 @@ describe('2xx invalid JSON or non-object payload handling', () => {
 
     const res = await saveCierreJornada('api', { turno: 'DIURNO' }, mock204Fetch);
     assert.deepEqual(res, { ok: true, persisted: true, id: null });
+  });
+});
+
+describe('catalog CRUD endpoints', () => {
+  it('createCatalogItem sends POST /catalogs/{resource} and returns created item', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          ok: true,
+          data: { id: 15, nombre: 'Carlos Ruiz', nivel: null },
+        }),
+      };
+    };
+
+    const res = await createCatalogItem(
+      'api',
+      'analistas',
+      { nombre: 'Carlos Ruiz' },
+      mockFetch
+    );
+    assert.equal(calls[0].url, 'api/catalogs/analistas');
+    assert.equal(calls[0].opts.method, 'POST');
+    assert.equal(calls[0].opts.headers['Content-Type'], 'application/json');
+    assert.equal(calls[0].opts.body, JSON.stringify({ nombre: 'Carlos Ruiz' }));
+    assert.deepEqual(res, {
+      ok: true,
+      data: { id: 15, nombre: 'Carlos Ruiz', nivel: null },
+    });
+  });
+
+  it('updateCatalogItem sends PUT /catalogs/{resource}/{id} and returns updated item', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: { id: 3, descripcion: 'HUB-NUEVO' },
+        }),
+      };
+    };
+
+    const res = await updateCatalogItem(
+      '/api',
+      'equipos',
+      3,
+      { descripcion: 'HUB-NUEVO' },
+      mockFetch
+    );
+    assert.equal(calls[0].url, '/api/catalogs/equipos/3');
+    assert.equal(calls[0].opts.method, 'PUT');
+    assert.equal(calls[0].opts.body, JSON.stringify({ descripcion: 'HUB-NUEVO' }));
+    assert.deepEqual(res, { ok: true, data: { id: 3, descripcion: 'HUB-NUEVO' } });
+  });
+
+  it('deleteCatalogItem sends DELETE /catalogs/{resource}/{id} and propagates ApiError on 400/404/409', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, id: 4, deleted: true }),
+      };
+    };
+
+    const res = await deleteCatalogItem('api', 'tipos-falla', 4, mockFetch);
+    assert.equal(calls[0].url, 'api/catalogs/tipos-falla/4');
+    assert.equal(calls[0].opts.method, 'DELETE');
+    assert.deepEqual(res, { ok: true, id: 4, deleted: true });
+
+    for (const [status, code, msg] of [
+      [400, 'INVALID_ID', 'ID inválido'],
+      [404, 'NOT_FOUND', 'Elemento no encontrado'],
+      [409, 'DUPLICATE_CATALOG_ITEM', 'Ya existe'],
+    ]) {
+      await assert.rejects(
+        () =>
+          updateCatalogItem(
+            'api',
+            'analistas',
+            1,
+            { nombre: 'Duplicado' },
+            async () => ({
+              ok: false,
+              status,
+              json: async () => ({ ok: false, code, error: msg }),
+            })
+          ),
+        (err) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, status);
+          assert.equal(err.code, code);
+          assert.equal(err.message, msg);
+          return true;
+        }
+      );
+    }
+  });
+
+  it('rejects invalid catalog resource names before fetching', async () => {
+    let called = false;
+    await assert.rejects(
+      () =>
+        createCatalogItem('api', 'usuarios', { nombre: 'X' }, async () => {
+          called = true;
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.code, 'INVALID_CATALOG_RESOURCE');
+        return true;
+      }
+    );
+    assert.equal(called, false);
   });
 });

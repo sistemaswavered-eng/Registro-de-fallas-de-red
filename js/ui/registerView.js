@@ -78,9 +78,9 @@ function populateSelectOptions(selectEl, labels, { placeholder = null } = {}) {
  * Populates #nAna, #sAna, and #cat selects from MySQL catalog data while preserving
  * the active user selection (including accent-normalized matches).
  */
-export function populateCatalogSelects(catalogs = {}) {
+export function populateCatalogSelects(catalogs = {}, { allowEmpty = false } = {}) {
   const rawAnalistas = extractUniqueCatalogLabels(catalogs?.analistas, 'nombre');
-  if (rawAnalistas.length > 0) {
+  if (rawAnalistas.length > 0 || allowEmpty) {
     const analistaOptions = [
       ...rawAnalistas.filter((name) => name.toUpperCase() !== 'S/A'),
       'S/A',
@@ -92,7 +92,7 @@ export function populateCatalogSelects(catalogs = {}) {
   }
 
   const tiposFalla = extractUniqueCatalogLabels(catalogs?.tiposFalla, 'descripcion');
-  if (tiposFalla.length > 0) {
+  if (tiposFalla.length > 0 || allowEmpty) {
     populateSelectOptions($('cat'), tiposFalla, {
       placeholder: '-- Seleccionar --',
     });
@@ -288,6 +288,16 @@ async function handleRegister(onEventRegistered) {
          $('tiempoAfectacion').value)
       : '';
 
+    const isExistingFollowUp = refCheck.mode === 'existing' && Boolean(base);
+    const newObsText = $('obs').value.trim();
+    const initialObs = isExistingFollowUp
+      ? String(base.observacionInicial || base.observacion || '').trim()
+      : '';
+    const fechaActualizacion =
+      isExistingFollowUp && fechaAccion && horaAccion
+        ? `${fechaAccion} ${horaAccion}:00`
+        : '';
+
     const payload = {
       id: refCheck.mode === 'existing' ? formatEventId(est, refCheck.corr) : '',
       estado: est,
@@ -296,6 +306,7 @@ async function handleRegister(onEventRegistered) {
       hora: startHora,
       fechaAccion,
       horaAccion,
+      ...(fechaActualizacion ? { fechaActualizacion } : {}),
       tipoFalla,
       olt,
       tarjeta: base ? ($('tarjeta').value.trim() || base.tarjeta || '') : $('tarjeta').value,
@@ -305,7 +316,8 @@ async function handleRegister(onEventRegistered) {
       usuarios: base && $('usu').value === '' ? (base.usuarios ?? '') : $('usu').value,
       ticket: base ? ($('ticket').value.trim() || base.ticket || '') : $('ticket').value,
       tiempoAfectacion,
-      observacion: $('obs').value,
+      observacion: isExistingFollowUp ? (initialObs || newObsText) : $('obs').value,
+      ...(isExistingFollowUp ? { observacionActualizacion: newObsText } : {}),
       acciones: isFollowUp ? $('acciones').value : '',
       clientUid: generateClientUid(),
     };

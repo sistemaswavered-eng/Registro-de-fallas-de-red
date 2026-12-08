@@ -229,6 +229,372 @@ final class CatalogRepository
         return $resolved;
     }
 
+    /**
+     * Parses and validates a required positive integer ID.
+     */
+    public static function parseRequiredPositiveId(
+        mixed $id,
+        string $errorMessage = 'El ID es inválido',
+        string $errorCode = 'INVALID_ID'
+    ): int {
+        $parsed = self::parseOptionalPositiveId($id, $errorMessage, $errorCode);
+        if ($parsed === null || $parsed <= 0) {
+            throw new HttpException(400, $errorMessage, $errorCode);
+        }
+        return $parsed;
+    }
+
+    /**
+     * Creates a new analyst in the analistas table.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{id: int, nombre: string, nivel: ?string}
+     */
+    public static function createAnalista(PDO $pdo, array $payload, int $maxLength = 100): array
+    {
+        $nombre = self::validateCatalogValue(
+            $payload['nombre'] ?? null,
+            'nombre',
+            'El nombre del analista es obligatorio',
+            $maxLength,
+            "El nombre del analista excede el máximo de {$maxLength} caracteres",
+            'VALUE_TOO_LONG'
+        );
+        if (self::isUnassignedAnalyst($nombre)) {
+            throw new HttpException(400, 'El nombre "S/A" está reservado y no puede agregarse como analista', 'INVALID_ANALISTA');
+        }
+
+        self::assertNoDuplicateLabel($pdo, 'analistas', 'nombre', $nombre, null, 'Ya existe un analista con ese nombre');
+
+        $stmt = $pdo->prepare('INSERT INTO analistas (nombre) VALUES (:nombre)');
+        $stmt->execute([':nombre' => $nombre]);
+
+        return [
+            'id' => (int) $pdo->lastInsertId(),
+            'nombre' => $nombre,
+            'nivel' => null,
+        ];
+    }
+
+    /**
+     * Updates an existing analyst's nombre.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{id: int, nombre: string, nivel: ?string}
+     */
+    public static function updateAnalista(PDO $pdo, int $id, array $payload, int $maxLength = 100): array
+    {
+        if ($id <= 0) {
+            throw new HttpException(400, 'ID de analista inválido', 'INVALID_ID');
+        }
+
+        $existing = self::fetchCatalogRowOrThrow($pdo, 'analistas', 'id, nombre, nivel', $id, 'Analista no encontrado');
+
+        $nombre = self::validateCatalogValue(
+            $payload['nombre'] ?? null,
+            'nombre',
+            'El nombre del analista es obligatorio',
+            $maxLength,
+            "El nombre del analista excede el máximo de {$maxLength} caracteres",
+            'VALUE_TOO_LONG'
+        );
+        if (self::isUnassignedAnalyst($nombre)) {
+            throw new HttpException(400, 'El nombre "S/A" está reservado y no puede asignarse como analista', 'INVALID_ANALISTA');
+        }
+
+        self::assertNoDuplicateLabel($pdo, 'analistas', 'nombre', $nombre, $id, 'Ya existe un analista con ese nombre');
+
+        $stmt = $pdo->prepare('UPDATE analistas SET nombre = :nombre WHERE id = :id');
+        $stmt->execute([':nombre' => $nombre, ':id' => $id]);
+
+        return [
+            'id' => $id,
+            'nombre' => $nombre,
+            'nivel' => $existing['nivel'] !== null ? (string) $existing['nivel'] : null,
+        ];
+    }
+
+    /**
+     * Deletes an analyst by ID.
+     *
+     * @return array{id: int, deleted: bool}
+     */
+    public static function deleteAnalista(PDO $pdo, int $id): array
+    {
+        if ($id <= 0) {
+            throw new HttpException(400, 'ID de analista inválido', 'INVALID_ID');
+        }
+
+        self::fetchCatalogRowOrThrow($pdo, 'analistas', 'id', $id, 'Analista no encontrado');
+
+        $stmt = $pdo->prepare('DELETE FROM analistas WHERE id = :id');
+        $stmt->execute([':id' => $id]);
+
+        return ['id' => $id, 'deleted' => true];
+    }
+
+    /**
+     * Creates a new equipment entry in equipo_hub_olt.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{id: int, descripcion: string}
+     */
+    public static function createEquipo(PDO $pdo, array $payload, ?int $maxLength = 150): array
+    {
+        $limit = ($maxLength !== null && $maxLength > 0) ? $maxLength : 150;
+        $descripcion = self::validateCatalogValue(
+            $payload['descripcion'] ?? null,
+            'descripcion',
+            'La descripción del equipo es obligatoria',
+            $limit,
+            "La descripción del equipo HUB/OLT excede el máximo de {$limit} caracteres",
+            'EQUIPO_TOO_LONG'
+        );
+
+        self::assertNoDuplicateLabel($pdo, 'equipo_hub_olt', 'descripcion', $descripcion, null, 'Ya existe un equipo con esa descripción');
+
+        try {
+            $stmt = $pdo->prepare('INSERT INTO equipo_hub_olt (descripcion) VALUES (:descripcion)');
+            $stmt->execute([':descripcion' => $descripcion]);
+        } catch (PDOException $e) {
+            if (self::isConstraintViolation($e)) {
+                throw new HttpException(409, 'Ya existe un equipo con esa descripción', 'DUPLICATE_CATALOG_ITEM', ['field' => 'descripcion']);
+            }
+            throw $e;
+        }
+
+        return [
+            'id' => (int) $pdo->lastInsertId(),
+            'descripcion' => $descripcion,
+        ];
+    }
+
+    /**
+     * Updates an existing equipment's descripcion.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{id: int, descripcion: string}
+     */
+    public static function updateEquipo(PDO $pdo, int $id, array $payload, ?int $maxLength = 150): array
+    {
+        if ($id <= 0) {
+            throw new HttpException(400, 'ID de equipo HUB/OLT inválido', 'INVALID_ID');
+        }
+
+        self::fetchCatalogRowOrThrow($pdo, 'equipo_hub_olt', 'id', $id, 'Equipo no encontrado');
+
+        $limit = ($maxLength !== null && $maxLength > 0) ? $maxLength : 150;
+        $descripcion = self::validateCatalogValue(
+            $payload['descripcion'] ?? null,
+            'descripcion',
+            'La descripción del equipo es obligatoria',
+            $limit,
+            "La descripción del equipo HUB/OLT excede el máximo de {$limit} caracteres",
+            'EQUIPO_TOO_LONG'
+        );
+
+        self::assertNoDuplicateLabel($pdo, 'equipo_hub_olt', 'descripcion', $descripcion, $id, 'Ya existe un equipo con esa descripción');
+
+        try {
+            $stmt = $pdo->prepare('UPDATE equipo_hub_olt SET descripcion = :descripcion WHERE id = :id');
+            $stmt->execute([':descripcion' => $descripcion, ':id' => $id]);
+        } catch (PDOException $e) {
+            if (self::isConstraintViolation($e)) {
+                throw new HttpException(409, 'Ya existe un equipo con esa descripción', 'DUPLICATE_CATALOG_ITEM', ['field' => 'descripcion']);
+            }
+            throw $e;
+        }
+
+        return [
+            'id' => $id,
+            'descripcion' => $descripcion,
+        ];
+    }
+
+    /**
+     * Deletes an equipment entry by ID.
+     *
+     * @return array{id: int, deleted: bool}
+     */
+    public static function deleteEquipo(PDO $pdo, int $id): array
+    {
+        if ($id <= 0) {
+            throw new HttpException(400, 'ID de equipo HUB/OLT inválido', 'INVALID_ID');
+        }
+
+        self::fetchCatalogRowOrThrow($pdo, 'equipo_hub_olt', 'id', $id, 'Equipo no encontrado');
+
+        $stmt = $pdo->prepare('DELETE FROM equipo_hub_olt WHERE id = :id');
+        $stmt->execute([':id' => $id]);
+
+        return ['id' => $id, 'deleted' => true];
+    }
+
+    /**
+     * Creates a new failure type in tipos_de_fallas.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{id: int, descripcion: string}
+     */
+    public static function createTipoFalla(PDO $pdo, array $payload, int $maxLength = 100): array
+    {
+        $descripcion = self::validateCatalogValue(
+            $payload['descripcion'] ?? null,
+            'descripcion',
+            'La descripción del tipo de falla es obligatoria',
+            $maxLength,
+            "La descripción del tipo de falla excede el máximo de {$maxLength} caracteres",
+            'VALUE_TOO_LONG'
+        );
+
+        self::assertNoDuplicateLabel($pdo, 'tipos_de_fallas', 'descripcion', $descripcion, null, 'Ya existe un tipo de falla con esa descripción');
+
+        $stmt = $pdo->prepare('INSERT INTO tipos_de_fallas (descripcion) VALUES (:descripcion)');
+        $stmt->execute([':descripcion' => $descripcion]);
+
+        return [
+            'id' => (int) $pdo->lastInsertId(),
+            'descripcion' => $descripcion,
+        ];
+    }
+
+    /**
+     * Updates an existing failure type's descripcion.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{id: int, descripcion: string}
+     */
+    public static function updateTipoFalla(PDO $pdo, int $id, array $payload, int $maxLength = 100): array
+    {
+        if ($id <= 0) {
+            throw new HttpException(400, 'ID de tipo de falla inválido', 'INVALID_ID');
+        }
+
+        self::fetchCatalogRowOrThrow($pdo, 'tipos_de_fallas', 'id', $id, 'Tipo de falla no encontrado');
+
+        $descripcion = self::validateCatalogValue(
+            $payload['descripcion'] ?? null,
+            'descripcion',
+            'La descripción del tipo de falla es obligatoria',
+            $maxLength,
+            "La descripción del tipo de falla excede el máximo de {$maxLength} caracteres",
+            'VALUE_TOO_LONG'
+        );
+
+        self::assertNoDuplicateLabel($pdo, 'tipos_de_fallas', 'descripcion', $descripcion, $id, 'Ya existe un tipo de falla con esa descripción');
+
+        $stmt = $pdo->prepare('UPDATE tipos_de_fallas SET descripcion = :descripcion WHERE id = :id');
+        $stmt->execute([':descripcion' => $descripcion, ':id' => $id]);
+
+        return [
+            'id' => $id,
+            'descripcion' => $descripcion,
+        ];
+    }
+
+    /**
+     * Deletes a failure type by ID.
+     *
+     * @return array{id: int, deleted: bool}
+     */
+    public static function deleteTipoFalla(PDO $pdo, int $id): array
+    {
+        if ($id <= 0) {
+            throw new HttpException(400, 'ID de tipo de falla inválido', 'INVALID_ID');
+        }
+
+        self::fetchCatalogRowOrThrow($pdo, 'tipos_de_fallas', 'id', $id, 'Tipo de falla no encontrado');
+
+        $stmt = $pdo->prepare('DELETE FROM tipos_de_fallas WHERE id = :id');
+        $stmt->execute([':id' => $id]);
+
+        return ['id' => $id, 'deleted' => true];
+    }
+
+    private static function validateCatalogValue(
+        mixed $rawValue,
+        string $fieldName,
+        string $emptyMessage,
+        int $maxLength,
+        string $tooLongMessage,
+        string $tooLongCode
+    ): string {
+        $trimmed = self::readScalarString($rawValue, $fieldName);
+        if ($trimmed === '') {
+            throw new HttpException(400, $emptyMessage, 'MISSING_REQUIRED_FIELDS', ['field' => $fieldName]);
+        }
+        if ($maxLength > 0 && self::utf8Length($trimmed) > $maxLength) {
+            throw new HttpException(400, $tooLongMessage, $tooLongCode, ['field' => $fieldName, 'maxLength' => $maxLength]);
+        }
+        return $trimmed;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function fetchCatalogRowOrThrow(
+        PDO $pdo,
+        string $table,
+        string $columns,
+        int $id,
+        string $notFoundMessage
+    ): array {
+        $sql = match ("{$table}:{$columns}") {
+            'analistas:id, nombre, nivel' => 'SELECT id, nombre, nivel FROM analistas WHERE id = :id LIMIT 1',
+            'analistas:id' => 'SELECT id FROM analistas WHERE id = :id LIMIT 1',
+            'equipo_hub_olt:id' => 'SELECT id FROM equipo_hub_olt WHERE id = :id LIMIT 1',
+            'tipos_de_fallas:id' => 'SELECT id FROM tipos_de_fallas WHERE id = :id LIMIT 1',
+            default => throw new InvalidArgumentException("Unsupported catalog query: {$table}:{$columns}"),
+        };
+
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute([':id' => $id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) {
+            throw new HttpException(404, $notFoundMessage, 'NOT_FOUND');
+        }
+        return $row;
+    }
+
+    private static function assertNoDuplicateLabel(
+        PDO $pdo,
+        string $table,
+        string $column,
+        string $value,
+        ?int $excludeId,
+        string $errorMessage
+    ): void {
+        $sql = match ("{$table}:{$column}") {
+            'analistas:nombre' => 'SELECT id, nombre FROM analistas',
+            'equipo_hub_olt:descripcion' => 'SELECT id, descripcion FROM equipo_hub_olt',
+            'tipos_de_fallas:descripcion' => 'SELECT id, descripcion FROM tipos_de_fallas',
+            default => throw new InvalidArgumentException("Unsupported catalog table/column: {$table}:{$column}"),
+        };
+
+        $target = self::normalizeLabel($value);
+        $stmt = $pdo->prepare($sql);
+        $stmt->execute();
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $rowId = (int) $row['id'];
+            if ($excludeId !== null && $rowId === $excludeId) {
+                continue;
+            }
+            if (self::normalizeLabel((string) ($row[$column] ?? '')) === $target) {
+                throw new HttpException(
+                    409,
+                    $errorMessage,
+                    'DUPLICATE_CATALOG_ITEM',
+                    ['field' => $column]
+                );
+            }
+        }
+    }
+
+    private static function isConstraintViolation(PDOException $e): bool
+    {
+        return (string) $e->getCode() === '23000';
+    }
+
     private static function findEquipoIdByDescription(PDO $pdo, string $description): ?int
     {
         $exactStmt = $pdo->prepare('SELECT id FROM equipo_hub_olt WHERE descripcion = :desc LIMIT 1');
