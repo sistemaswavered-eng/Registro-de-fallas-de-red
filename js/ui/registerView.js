@@ -1,4 +1,5 @@
 import { formatTicketText } from '../domain/formatters.js';
+import { normalizeSearchText } from '../domain/olt.js';
 import {
   buildActionDate,
   calculateDuration,
@@ -9,17 +10,101 @@ import {
   validateExistingEventReference,
   validateRequiredEventFields,
 } from '../domain/records.js';
-import { fetchFeed, resolveNewEventId, sendEventPayload } from '../services/api.js';
+import { createRegistro } from '../services/api.js';
 import {
   addLocalRecord,
   getConsolidated,
   markOwnRecord,
   pushInboxEntry,
-  setConfig,
+  setApiBaseUrl,
   store,
 } from '../state/store.js';
 import { $, showToast } from './dom.js';
 import { getSelectedOlts, resetMultiselect } from './multiselect.js';
+
+function extractUniqueCatalogLabels(items, prop) {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  const labels = [];
+  items.forEach((item) => {
+    const raw = typeof item === 'string' ? item : item?.[prop];
+    const clean = String(raw ?? '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      labels.push(clean);
+    }
+  });
+  return labels;
+}
+
+function populateSelectOptions(selectEl, labels, { placeholder = null } = {}) {
+  if (!selectEl) return;
+
+  const previousValue = String(selectEl.value ?? '').trim();
+  selectEl.innerHTML = '';
+
+  if (placeholder !== null) {
+    const phOpt = document.createElement('option');
+    phOpt.value = '';
+    phOpt.textContent = placeholder;
+    selectEl.appendChild(phOpt);
+  }
+
+  labels.forEach((label) => {
+    const opt = document.createElement('option');
+    opt.value = label;
+    opt.textContent = label;
+    selectEl.appendChild(opt);
+  });
+
+  if (previousValue !== '') {
+    const exact = labels.find((label) => label === previousValue);
+    if (exact) {
+      selectEl.value = exact;
+      return;
+    }
+    const targetNorm = normalizeSearchText(previousValue);
+    const fuzzy = labels.find((label) => normalizeSearchText(label) === targetNorm);
+    if (fuzzy) {
+      selectEl.value = fuzzy;
+      return;
+    }
+  }
+
+  selectEl.value = placeholder !== null ? '' : (labels[0] || '');
+}
+
+/**
+ * Populates #nAna, #sAna, and #cat selects from MySQL catalog data while preserving
+ * the active user selection (including accent-normalized matches).
+ */
+export function populateCatalogSelects(catalogs = {}) {
+  const rawAnalistas = extractUniqueCatalogLabels(catalogs?.analistas, 'nombre');
+  if (rawAnalistas.length > 0) {
+    const analistaOptions = [
+      ...rawAnalistas.filter((name) => name.toUpperCase() !== 'S/A'),
+      'S/A',
+    ];
+    populateSelectOptions($('nAna'), analistaOptions, {
+      placeholder: '-- Seleccionar Analista --',
+    });
+    populateSelectOptions($('sAna'), analistaOptions, { placeholder: null });
+  }
+
+  const tiposFalla = extractUniqueCatalogLabels(catalogs?.tiposFalla, 'descripcion');
+  if (tiposFalla.length > 0) {
+    populateSelectOptions($('cat'), tiposFalla, {
+      placeholder: '-- Seleccionar --',
+    });
+  }
+}
+
+function generateClientUid() {
+  return (
+    globalThis.crypto?.randomUUID?.() ||
+    `noc-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+  );
+}
 
 export function fillDefaultDateTime() {
   const now = new Date();
@@ -191,72 +276,57 @@ async function handleRegister(onEventRegistered) {
   if (btn) btn.disabled = true;
 
   try {
-    let id;
-    let corr;
-
-    if (refCheck.mode === 'new') {
-      let allocated;
-      try {
-        allocated = await resolveNewEventId({
-          atomicUrl: store.atomicUrl,
-          feedUrl: store.feedUrl,
-          rows: store.rows,
-          fetchFeedFn: fetchFeed,
-        });
-      } catch {
-        showToast('Sin conexión para generar un ID seguro. Intenta de nuevo.', 'alert-triangle');
-        return;
-      }
-      corr = allocated.corr;
-      id = formatEventId(est, corr);
-    } else {
-      corr = refCheck.corr;
-      id = formatEventId(est, corr);
-      const base = refCheck.base;
-      if (base) {
-        $('fecha').value = base.fecha;
-        $('hora').value = base.hora;
-        $('cat').value = base.tipoFalla;
-        $('ticket').value = base.ticket || '';
-        $('usu').value = base.usuarios || '';
-        $('tarjeta').value = base.tarjeta || '';
-        $('pon').value = base.pon || '';
-        $('cajaNap').value = base.cajaNap || '';
-        $('coord').value = base.coordenadasNap || '';
-      }
-    }
+    const base = refCheck.mode === 'existing' ? refCheck.base : null;
+    const startFecha = base?.fecha || $('fecha').value;
+    const startHora = base?.hora || $('hora').value;
+    const tipoFalla = base?.tipoFalla || $('cat').value;
+    const isFollowUp = est !== 'INICIO';
+    const fechaAccion = isFollowUp ? ($('fechaAcc')?.value || getLocalDateKey()) : '';
+    const horaAccion = isFollowUp ? normalizeTimeString($('horaAcc').value) : '';
+    const tiempoAfectacion = isFollowUp
+      ? (calculateDuration(startFecha, startHora, $('horaAcc').value, fechaAccion) ||
+         $('tiempoAfectacion').value)
+      : '';
 
     const payload = {
-      id,
+      id: refCheck.mode === 'existing' ? formatEventId(est, refCheck.corr) : '',
       estado: est,
       analista: $('nAna').value,
-      fecha: $('fecha').value,
-      hora: $('hora').value,
-      horaAccion: est !== 'INICIO' ? normalizeTimeString($('horaAcc').value) : '',
-      tipoFalla: $('cat').value,
+      fecha: startFecha,
+      hora: startHora,
+      fechaAccion,
+      horaAccion,
+      tipoFalla,
       olt,
-      tarjeta: $('tarjeta').value,
-      pon: $('pon').value,
-      cajaNap: $('cajaNap').value,
-      coordenadasNap: $('coord').value,
-      usuarios: $('usu').value,
-      ticket: $('ticket').value,
-      tiempoAfectacion: est !== 'INICIO' ? $('tiempoAfectacion').value : '',
+      tarjeta: base ? ($('tarjeta').value.trim() || base.tarjeta || '') : $('tarjeta').value,
+      pon: base ? ($('pon').value.trim() || base.pon || '') : $('pon').value,
+      cajaNap: base ? ($('cajaNap').value.trim() || base.cajaNap || '') : $('cajaNap').value,
+      coordenadasNap: base ? ($('coord').value.trim() || base.coordenadasNap || '') : $('coord').value,
+      usuarios: base && $('usu').value === '' ? (base.usuarios ?? '') : $('usu').value,
+      ticket: base ? ($('ticket').value.trim() || base.ticket || '') : $('ticket').value,
+      tiempoAfectacion,
       observacion: $('obs').value,
-      acciones: est !== 'INICIO' ? $('acciones').value : '',
-      timestamp: (est !== 'INICIO' && actionDate ? actionDate : new Date()).toISOString(),
-      tipoRegistro: est,
+      acciones: isFollowUp ? $('acciones').value : '',
+      clientUid: generateClientUid(),
     };
 
-    const sendResult = await sendEventPayload(store.feedUrl, payload);
-    if (sendResult?.id) {
-      payload.id = sendResult.id;
-      id = sendResult.id;
+    let res;
+    try {
+      res = await createRegistro(store.apiBaseUrl, payload);
+    } catch (err) {
+      showToast(err?.message || 'Error al registrar en MySQL', 'alert-triangle');
+      return;
     }
 
-    markOwnRecord(payload);
-    const normalized = addLocalRecord(payload);
-    pushInboxEntry(id, formatTicketText(normalized));
+    const serverRecord = res?.data;
+    if (!serverRecord) {
+      showToast('Respuesta inválida del servidor al registrar en MySQL', 'alert-triangle');
+      return;
+    }
+
+    markOwnRecord(serverRecord);
+    const normalized = addLocalRecord(serverRecord);
+    pushInboxEntry(normalized.id, formatTicketText(normalized));
 
     $('estado').value = '';
     $('cat').value = '';
@@ -276,7 +346,7 @@ async function handleRegister(onEventRegistered) {
     resetMultiselect();
     handleEstadoChange();
 
-    showToast(`${id} registrado`, 'check-circle');
+    showToast(`${normalized.id} registrado`, 'check-circle');
     onEventRegistered(normalized);
   } finally {
     isSubmitting = false;
@@ -285,8 +355,10 @@ async function handleRegister(onEventRegistered) {
 }
 
 export function initRegisterView({ onEventRegistered, onConfigSaved }) {
-  $('cfgFeed').value = store.feedUrl;
-  $('cfgAtomic').value = store.atomicUrl;
+  const cfgInput = $('cfgApiBase');
+  if (cfgInput) {
+    cfgInput.value = store.apiBaseUrl;
+  }
 
   $('estado').addEventListener('change', handleEstadoChange);
   $('fechaAcc')?.addEventListener('change', updateDurationField);
@@ -316,9 +388,12 @@ export function initRegisterView({ onEventRegistered, onConfigSaved }) {
   });
 
   $('btnRegistrar').addEventListener('click', () => handleRegister(onEventRegistered));
-  $('btnGuardarCfg').addEventListener('click', () => {
-    setConfig($('cfgFeed').value, $('cfgAtomic').value);
-    showToast('Configuración guardada', 'check-circle');
+  $('btnGuardarCfg')?.addEventListener('click', () => {
+    setApiBaseUrl($('cfgApiBase')?.value ?? '');
+    if ($('cfgApiBase')) {
+      $('cfgApiBase').value = store.apiBaseUrl;
+    }
+    showToast('Configuración de API guardada', 'check-circle');
     onConfigSaved();
   });
 }

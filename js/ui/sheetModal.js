@@ -8,7 +8,7 @@ import {
   isActionBeforeStart,
   normalizeTimeString,
 } from '../domain/records.js';
-import { sendEventPayload } from '../services/api.js';
+import { createRegistro } from '../services/api.js';
 import {
   addLocalRecord,
   getConsolidated,
@@ -92,9 +92,16 @@ export function openSheet(corr, initialEstado = 'ACTUALIZACION') {
   $('sheet').classList.add('show');
 }
 
+function generateClientUid() {
+  return (
+    globalThis.crypto?.randomUUID?.() ||
+    `noc-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+  );
+}
+
 let isSaving = false;
 
-async function handleSaveSheet(onSaved) {
+async function handleSaveSheet(onSaved, onConflict) {
   if (isSaving) return;
 
   if (!$('sObs').value.trim()) {
@@ -132,13 +139,17 @@ async function handleSaveSheet(onSaved) {
 
   try {
     const letter = est === 'FINALIZACION' ? 'F' : 'A';
-    const horaAccion = normalizeTimeString($('sHora')?.value) || `${String(actionDate.getHours()).padStart(2, '0')}:${String(actionDate.getMinutes()).padStart(2, '0')}`;
+    const fechaAccion = $('sFecha')?.value || getLocalDateKey(actionDate);
+    const horaAccion =
+      normalizeTimeString($('sHora')?.value) ||
+      `${String(actionDate.getHours()).padStart(2, '0')}:${String(actionDate.getMinutes()).padStart(2, '0')}`;
     const payload = {
       id: formatEventId(est, targetCorr) || `EV-${letter}-${String(targetCorr).padStart(7, '0')}`,
       estado: est,
       analista: $('sAna')?.value || base.analista || 'S/A',
       fecha: base.fecha,
       hora: base.hora,
+      fechaAccion,
       horaAccion,
       tipoFalla: base.tipoFalla,
       olt: base.olt,
@@ -151,29 +162,51 @@ async function handleSaveSheet(onSaved) {
       tiempoAfectacion: calculateElapsedSinceStart(base.fecha, base.hora, actionDate),
       observacion: $('sObs').value,
       acciones: $('sAcc').value,
-      timestamp: actionDate.toISOString(),
-      tipoRegistro: est,
+      clientUid: generateClientUid(),
     };
 
-    const sendResult = await sendEventPayload(store.feedUrl, payload);
-    if (sendResult?.id) {
-      payload.id = sendResult.id;
+    let res;
+    try {
+      res = await createRegistro(store.apiBaseUrl, payload);
+    } catch (err) {
+      if (err?.status === 409 || err?.code === 'EVENT_ALREADY_FINALIZED') {
+        showToast(err?.message || 'Este evento ya está finalizado', 'alert-triangle');
+        if (typeof onConflict === 'function') {
+          onConflict(err);
+        } else if (typeof onSaved === 'function') {
+          onSaved(null);
+        }
+        return;
+      }
+      showToast(
+        err?.message || 'Error al guardar actualización en MySQL',
+        'alert-triangle'
+      );
+      return;
     }
 
-    markOwnRecord(payload);
-    const normalized = addLocalRecord(payload);
-    pushInboxEntry(payload.id, formatTicketText(normalized));
+    const serverRecord = res?.data;
+    if (!serverRecord) {
+      showToast('Respuesta inválida del servidor al guardar actualización en MySQL', 'alert-triangle');
+      return;
+    }
+
+    markOwnRecord(serverRecord);
+    const normalized = addLocalRecord(serverRecord);
+    pushInboxEntry(normalized.id, formatTicketText(normalized));
     closeSheet();
 
-    showToast(`${payload.id} sincronizado`, 'check-circle');
-    onSaved({ ...normalized, corr: targetCorr });
+    showToast(`${normalized.id} sincronizado`, 'check-circle');
+    if (typeof onSaved === 'function') {
+      onSaved({ ...normalized, corr: targetCorr });
+    }
   } finally {
     isSaving = false;
     if (btn) btn.disabled = false;
   }
 }
 
-export function initSheetModal({ onSaved }) {
+export function initSheetModal({ onSaved, onConflict } = {}) {
   const sheet = $('sheet');
   sheet.addEventListener('click', (event) => {
     if (event.target === sheet) {
@@ -182,7 +215,7 @@ export function initSheetModal({ onSaved }) {
   });
 
   $('btnCancelarSheet').addEventListener('click', closeSheet);
-  $('btnGuardarCambio').addEventListener('click', () => handleSaveSheet(onSaved));
+  $('btnGuardarCambio').addEventListener('click', () => handleSaveSheet(onSaved, onConflict));
 
   ['sFecha', 'sHora'].forEach((id) => {
     $(id)?.addEventListener('change', () => {

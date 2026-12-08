@@ -1,0 +1,1141 @@
+import { after, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DB_SCHEMA_ID, DEFAULT_API_BASE, OLT_GROUPS, STORAGE_KEY } from '../js/config.js';
+
+function createMemoryStorage(initial = {}) {
+  const data = new Map(Object.entries(initial));
+  return {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, val) => data.set(key, String(val)),
+    removeItem: (key) => data.delete(key),
+  };
+}
+
+function unescapeAttr(val) {
+  return String(val)
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function createClassList(el) {
+  const set = new Set();
+  return {
+    add: (...names) => names.forEach((n) => set.add(n)),
+    remove: (...names) => names.forEach((n) => set.delete(n)),
+    toggle: (name, force) => {
+      if (force === undefined) {
+        if (set.has(name)) {
+          set.delete(name);
+          return false;
+        }
+        set.add(name);
+        return true;
+      }
+      if (force) set.add(name);
+      else set.delete(name);
+      return Boolean(force);
+    },
+    contains: (name) => set.has(name),
+    _set: set,
+  };
+}
+
+function createMockElement(tagName = 'div', id = '') {
+  const attrs = new Map();
+  const listeners = new Map();
+  let _innerHTML = '';
+  let _value = '';
+  let _hasExplicitValue = false;
+  let _textContent = '';
+
+  const el = {
+    tagName: tagName.toUpperCase(),
+    id,
+    type: '',
+    checked: false,
+    disabled: false,
+    readOnly: false,
+    required: false,
+    placeholder: '',
+    parentNode: null,
+    children: [],
+    dataset: {},
+    style: {},
+    classList: null,
+    set className(val) {
+      el.classList._set.clear();
+      String(val || '')
+        .split(/\s+/)
+        .filter(Boolean)
+        .forEach((c) => el.classList._set.add(c));
+    },
+    get className() {
+      return Array.from(el.classList._set).join(' ');
+    },
+    get options() {
+      return el.children.filter((c) => c.tagName === 'OPTION');
+    },
+    get value() {
+      if (el.tagName === 'SELECT') {
+        const selected = el.options.find((o) => o.selected);
+        if (selected) return selected.value;
+        return el.options[0]?.value ?? _value;
+      }
+      return _value;
+    },
+    set value(v) {
+      const str = String(v ?? '');
+      _value = str;
+      _hasExplicitValue = true;
+      if (el.tagName === 'SELECT') {
+        let matched = false;
+        for (const opt of el.options) {
+          if (!matched && opt.value === str) {
+            opt.selected = true;
+            matched = true;
+          } else {
+            opt.selected = false;
+          }
+        }
+      }
+    },
+    get textContent() {
+      return _textContent;
+    },
+    set textContent(v) {
+      _textContent = String(v ?? '');
+      if (el.tagName === 'OPTION' && !_hasExplicitValue) {
+        _value = _textContent;
+      }
+    },
+    get innerHTML() {
+      return _innerHTML;
+    },
+    set innerHTML(html) {
+      _innerHTML = String(html ?? '');
+      if (_innerHTML === '') {
+        el.children = [];
+        return;
+      }
+      if (el.id === 'msOpts') {
+        el.children = parseMsOptsHtml(_innerHTML, el);
+      } else if (el.id === 'cList') {
+        el.children = parseCierreListHtml(_innerHTML, el);
+      }
+    },
+    get nextElementSibling() {
+      if (!el.parentNode) return null;
+      const idx = el.parentNode.children.indexOf(el);
+      return idx >= 0 && idx + 1 < el.parentNode.children.length
+        ? el.parentNode.children[idx + 1]
+        : null;
+    },
+    appendChild(child) {
+      child.parentNode = el;
+      el.children.push(child);
+      if (el.tagName === 'SELECT' && el.options.length === 1 && !el.options.some((o) => o.selected)) {
+        child.selected = true;
+      }
+      return child;
+    },
+    removeChild(child) {
+      el.children = el.children.filter((c) => c !== child);
+      child.parentNode = null;
+      return child;
+    },
+    remove() {
+      if (el.parentNode) {
+        el.parentNode.removeChild(el);
+      }
+    },
+    setAttribute(name, val) {
+      attrs.set(name, String(val));
+    },
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    async dispatchEvent(eventObj) {
+      const evt = typeof eventObj === 'string' ? { type: eventObj } : eventObj;
+      evt.target = evt.target || el;
+      evt.stopPropagation = evt.stopPropagation || (() => {});
+      for (const fn of listeners.get(evt.type) || []) {
+        await fn(evt);
+      }
+    },
+    click() {
+      return el.dispatchEvent({ type: 'click', target: el });
+    },
+    focus() {},
+    scrollIntoView() {},
+    contains(other) {
+      if (other === el) return true;
+      return el.children.some((c) => c.contains?.(other));
+    },
+    matches(sel) {
+      return matchesSimpleSelector(el, sel);
+    },
+    closest(sel) {
+      let cur = el;
+      while (cur) {
+        if (matchesSimpleSelector(cur, sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      return queryAllInSubtree(el, sel);
+    },
+    querySelector(sel) {
+      return queryAllInSubtree(el, sel)[0] || null;
+    },
+  };
+
+  el.classList = createClassList(el);
+  return el;
+}
+
+function matchesSimpleSelector(el, sel) {
+  if (!el || !sel) return false;
+  if (sel === 'input[type="checkbox"]') {
+    return el.tagName === 'INPUT' && el.type === 'checkbox';
+  }
+  if (sel === 'input:checked') {
+    return el.tagName === 'INPUT' && Boolean(el.checked);
+  }
+  if (sel === 'input') return el.tagName === 'INPUT';
+  if (sel === 'option[data-dynamic="true"]') {
+    return el.tagName === 'OPTION' && el.dataset?.dynamic === 'true';
+  }
+  if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+  if (sel.startsWith('#')) return el.id === sel.slice(1);
+  if (sel === '[data-go]') return el.dataset?.go !== undefined;
+  if (sel === '[data-count-for]') return el.dataset?.countFor !== undefined;
+  if (sel === '[data-tcount]') return el.dataset?.tcount !== undefined;
+  if (sel === '[data-kpi-filter]') return el.dataset?.kpiFilter !== undefined;
+  if (sel === '[data-action]') return el.dataset?.action !== undefined;
+  if (sel === '[data-remove-olt]') return el.dataset?.removeOlt !== undefined;
+  return el.tagName === sel.toUpperCase();
+}
+
+function queryAllInSubtree(root, selector) {
+  const parts = selector.trim().split(/\s+/);
+  let frontier = [root];
+
+  for (const part of parts) {
+    const next = [];
+    const collect = (node, allowSelf) => {
+      if (allowSelf && matchesSimpleSelector(node, part)) {
+        next.push(node);
+      }
+      for (const child of node.children || []) {
+        collect(child, true);
+      }
+    };
+    for (const node of frontier) {
+      collect(node, false);
+    }
+    frontier = next;
+  }
+  return frontier;
+}
+
+function parseMsOptsHtml(html, parent) {
+  const nodes = [];
+  const tokenRe =
+    /<div class="ms-group">([\s\S]*?)<\/div>|<label class="ms-opt" data-txt="([^"]*)"><input type="checkbox" value="([^"]*)"( checked)?>[\s\S]*?<\/label>/g;
+  let match;
+  while ((match = tokenRe.exec(html)) !== null) {
+    if (match[1] !== undefined) {
+      const grp = createMockElement('div');
+      grp.classList.add('ms-group');
+      grp.textContent = unescapeAttr(match[1]);
+      grp.parentNode = parent;
+      nodes.push(grp);
+    } else {
+      const lbl = createMockElement('label');
+      lbl.classList.add('ms-opt');
+      lbl.dataset.txt = unescapeAttr(match[2]);
+      lbl.parentNode = parent;
+      const cb = createMockElement('input');
+      cb.type = 'checkbox';
+      cb.value = unescapeAttr(match[3]);
+      cb.checked = Boolean(match[4]);
+      cb.parentNode = lbl;
+      lbl.children.push(cb);
+      nodes.push(lbl);
+    }
+  }
+  return nodes;
+}
+
+function parseCierreListHtml(html, parent) {
+  const nodes = [];
+  const cbRe =
+    /<input type="checkbox" value="([^"]*)" data-estado="([^"]*)"( checked)?>/g;
+  let match;
+  while ((match = cbRe.exec(html)) !== null) {
+    const cb = createMockElement('input');
+    cb.type = 'checkbox';
+    cb.value = unescapeAttr(match[1]);
+    cb.dataset.estado = unescapeAttr(match[2]);
+    cb.checked = Boolean(match[3]);
+    cb.parentNode = parent;
+    nodes.push(cb);
+  }
+  return nodes;
+}
+
+function addOption(selectEl, value, text = value, selected = false) {
+  const opt = createMockElement('option');
+  opt.value = value;
+  opt.textContent = text;
+  opt.selected = selected;
+  selectEl.appendChild(opt);
+  return opt;
+}
+
+function createMockDocument() {
+  const elements = new Map();
+  const root = createMockElement('div', '__root__');
+  const body = createMockElement('body');
+  const documentElement = createMockElement('html');
+  const docListeners = new Map();
+  const metaTheme = createMockElement('meta');
+  metaTheme.setAttribute('name', 'theme-color');
+
+  function register(id, tag = 'div') {
+    const el = createMockElement(tag, id);
+    elements.set(id, el);
+    root.appendChild(el);
+    return el;
+  }
+
+  // Register all DOM IDs used across UI modules
+  const ids = [
+    ['sidebar', 'aside'],
+    ['sidebarBackdrop', 'div'],
+    ['btnMenuToggle', 'button'],
+    ['btnSidebarClose', 'button'],
+    ['btnThemeToggle', 'button'],
+    ['topbarDate', 'div'],
+    ['topbarTitle', 'div'],
+    ['btnTopNew', 'button'],
+    ['pLive', 'section'],
+    ['pNew', 'section'],
+    ['pTicket', 'section'],
+    ['pCierre', 'section'],
+    ['pExport', 'section'],
+    ['banner', 'div'],
+    ['live', 'span'],
+    ['liveTxt', 'span'],
+    ['sub', 'div'],
+    ['kpiGrid', 'div'],
+    ['chips', 'div'],
+    ['q', 'input'],
+    ['listSubtitle', 'p'],
+    ['btnQuickExport', 'button'],
+    ['list', 'div'],
+    ['idEvento', 'input'],
+    ['estado', 'select'],
+    ['nAna', 'select'],
+    ['fecha', 'input'],
+    ['hora', 'input'],
+    ['dAcc', 'div'],
+    ['fechaAcc', 'input'],
+    ['horaAcc', 'input'],
+    ['tiempoAfectacion', 'input'],
+    ['cat', 'select'],
+    ['msOlt', 'div'],
+    ['msTrigger', 'div'],
+    ['msChips', 'div'],
+    ['msSearch', 'input'],
+    ['msOpts', 'div'],
+    ['msEmpty', 'div'],
+    ['tarjeta', 'input'],
+    ['pon', 'input'],
+    ['cajaNap', 'input'],
+    ['coord', 'input'],
+    ['usu', 'input'],
+    ['ticket', 'input'],
+    ['obs', 'textarea'],
+    ['dAcciones', 'div'],
+    ['acciones', 'textarea'],
+    ['btnRegistrar', 'button'],
+    ['cfgApiBase', 'input'],
+    ['btnGuardarCfg', 'button'],
+    ['tChips', 'div'],
+    ['mSearch', 'input'],
+    ['tPeriod', 'select'],
+    ['tTable', 'div'],
+    ['autoList', 'div'],
+    ['cTurno', 'select'],
+    ['cFecha', 'input'],
+    ['cHora', 'input'],
+    ['cAna', 'input'],
+    ['cProv', 'textarea'],
+    ['cAnt', 'textarea'],
+    ['cList', 'div'],
+    ['cAdd', 'textarea'],
+    ['cPrev', 'div'],
+    ['btnCierreAll', 'button'],
+    ['btnCierreActive', 'button'],
+    ['btnCierreNone', 'button'],
+    ['btnGuardarCierre', 'button'],
+    ['btnCopiarCierre', 'button'],
+    ['btnCorreoCierre', 'button'],
+    ['eScope', 'select'],
+    ['eStatus', 'select'],
+    ['eSummary', 'div'],
+    ['btnExportCsv', 'button'],
+    ['btnExportJson', 'button'],
+    ['sheet', 'div'],
+    ['sTitle', 'h3'],
+    ['sBase', 'div'],
+    ['sEstado', 'select'],
+    ['sAna', 'select'],
+    ['sFecha', 'input'],
+    ['sHora', 'input'],
+    ['sTiempo', 'input'],
+    ['sObs', 'textarea'],
+    ['sAcc', 'textarea'],
+    ['btnGuardarCambio', 'button'],
+    ['btnCancelarSheet', 'button'],
+    ['ticketModal', 'div'],
+    ['tmTitle', 'h3'],
+    ['tmBase', 'div'],
+    ['mPrev', 'div'],
+    ['btnCloseTicketModal', 'button'],
+    ['btnCloseTicketFooter', 'button'],
+    ['btnCopyTicket', 'button'],
+    ['btnMailTicket', 'button'],
+    ['toast', 'div'],
+  ];
+
+  for (const [id, tag] of ids) {
+    register(id, tag);
+  }
+
+  for (const id of ['pLive', 'pNew', 'pTicket', 'pCierre', 'pExport']) {
+    elements.get(id).classList.add('page');
+  }
+  elements.get('pLive').classList.add('on');
+
+  const estadoEl = elements.get('estado');
+  addOption(estadoEl, '', '-- Seleccionar --', true);
+  addOption(estadoEl, 'INICIO');
+  addOption(estadoEl, 'ACTUALIZACION');
+  addOption(estadoEl, 'FINALIZACION');
+
+  const nAnaEl = elements.get('nAna');
+  addOption(nAnaEl, '', '-- Seleccionar Analista --', true);
+  addOption(nAnaEl, 'David Moro');
+  addOption(nAnaEl, 'Verónica Cardona');
+  addOption(nAnaEl, 'S/A');
+
+  const sAnaEl = elements.get('sAna');
+  addOption(sAnaEl, 'David Moro', 'David Moro', true);
+  addOption(sAnaEl, 'Verónica Cardona');
+  addOption(sAnaEl, 'S/A');
+
+  const catEl = elements.get('cat');
+  addOption(catEl, '', '-- Seleccionar --', true);
+  addOption(catEl, 'Avería de Red');
+  addOption(catEl, 'Falla eléctrica en el HUB');
+
+  const sEstadoEl = elements.get('sEstado');
+  addOption(sEstadoEl, 'ACTUALIZACION', 'ACTUALIZACION', true);
+  addOption(sEstadoEl, 'FINALIZACION');
+
+  const cTurnoEl = elements.get('cTurno');
+  addOption(cTurnoEl, 'Diurno', 'Diurno', true);
+  addOption(cTurnoEl, 'Nocturno');
+
+  const eScopeEl = elements.get('eScope');
+  addOption(eScopeEl, 'consolidated', 'consolidated', true);
+  addOption(eScopeEl, 'all');
+
+  const eStatusEl = elements.get('eStatus');
+  addOption(eStatusEl, '', 'Todos', true);
+
+  return {
+    body,
+    documentElement,
+    getElementById: (id) => elements.get(id) || null,
+    createElement: (tag) => createMockElement(tag),
+    querySelector: (sel) => (sel === 'meta[name="theme-color"]' ? metaTheme : null),
+    querySelectorAll: (sel) => queryAllInSubtree(root, sel),
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    elements,
+  };
+}
+
+const originalDescriptors = {
+  localStorage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'),
+  document: Object.getOwnPropertyDescriptor(globalThis, 'document'),
+  window: Object.getOwnPropertyDescriptor(globalThis, 'window'),
+  fetch: Object.getOwnPropertyDescriptor(globalThis, 'fetch'),
+  confirm: Object.getOwnPropertyDescriptor(globalThis, 'confirm'),
+  setInterval: Object.getOwnPropertyDescriptor(globalThis, 'setInterval'),
+};
+
+const memoryStorage = createMemoryStorage({
+  [`${STORAGE_KEY}_db_id`]: DB_SCHEMA_ID,
+  [`${STORAGE_KEY}_rows`]: '[]',
+});
+let mockDoc = createMockDocument();
+const intervalCalls = [];
+
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: memoryStorage,
+});
+Object.defineProperty(globalThis, 'document', {
+  configurable: true,
+  value: mockDoc,
+});
+Object.defineProperty(globalThis, 'window', {
+  configurable: true,
+  value: {
+    scrollTo: () => {},
+    matchMedia: () => ({ addEventListener: () => {} }),
+  },
+});
+Object.defineProperty(globalThis, 'confirm', {
+  configurable: true,
+  writable: true,
+  value: () => true,
+});
+Object.defineProperty(globalThis, 'setInterval', {
+  configurable: true,
+  writable: true,
+  value: (fn, ms) => {
+    intervalCalls.push({ fn, ms });
+    return intervalCalls.length;
+  },
+});
+
+const {
+  applySyncedRows,
+  setApiBaseUrl,
+  setCatalogs,
+  store,
+} = await import('../js/state/store.js');
+const { populateOlts, initMultiselect } = await import('../js/ui/multiselect.js');
+const {
+  initRegisterView,
+  populateCatalogSelects,
+} = await import('../js/ui/registerView.js');
+const { initSheetModal, openSheet } = await import('../js/ui/sheetModal.js');
+const { initCierreView, prepareCierre } = await import('../js/ui/cierreView.js');
+const { bootstrap, loadCatalogsFromApi, sync } = await import('../js/main.js');
+
+after(() => {
+  for (const [key, desc] of Object.entries(originalDescriptors)) {
+    if (desc) {
+      Object.defineProperty(globalThis, key, desc);
+    } else {
+      delete globalThis[key];
+    }
+  }
+});
+
+function resetTestEnv() {
+  mockDoc = createMockDocument();
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: mockDoc,
+  });
+  setApiBaseUrl('https://reset.example/api');
+  setApiBaseUrl(DEFAULT_API_BASE);
+  setCatalogs({ analistas: [], tiposFalla: [], equipos: [] });
+  store.bandeja = [];
+  store.editCorr = null;
+  store.selCorr = null;
+  intervalCalls.length = 0;
+  globalThis.confirm = () => true;
+}
+
+describe('index.html MySQL UI integration', () => {
+  it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
+    const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+
+    assert.match(html, /css\/variables\.css\?v=43/);
+    assert.match(html, /css\/layout\.css\?v=43/);
+    assert.match(html, /css\/components\.css\?v=43/);
+    assert.match(html, /js\/main\.js\?v=43/);
+    assert.doesNotMatch(html, /\?v=42/);
+
+    assert.match(html, /<symbol id="icon-file-table"/);
+    assert.match(html, /<use href="#icon-file-table"><\/use>/);
+    assert.doesNotMatch(html, /icon-file-spreadsheet/);
+
+    assert.match(html, /Configuración de conexión API MySQL/);
+    assert.match(
+      html,
+      /URL base de la API REST \(por defecto "api" en el mismo servidor XAMPP, o URL completa si el frontend está en otro dominio\):/
+    );
+    assert.match(html, /id="cfgApiBase"[^>]*placeholder="api"/);
+    assert.match(html, /id="btnGuardarCfg"[^>]*>Guardar conexión<\/button>/);
+    assert.doesNotMatch(html, /cfgFeed/);
+    assert.doesNotMatch(html, /cfgAtomic/);
+
+    assert.match(html, /<span>Guardar cierre en MySQL<\/span>/);
+    assert.doesNotMatch(html, /Drive|script\.google|SPREADSHEET_ID/i);
+  });
+});
+
+describe('multiselect populateOlts dynamic catalog wiring', () => {
+  beforeEach(resetTestEnv);
+
+  it('groups catalog equipments via groupEquipments, falls back to OLT_GROUPS when empty, and puts unknown row equipments under DEL REGISTRO', () => {
+    populateOlts(
+      [
+        { olt: 'HUB-CARUPANO / Equipo Custom X' },
+        { olt: 'OLT2-N5BDPZ-ZONA3' },
+      ],
+      [
+        { id: 1, descripcion: 'HUB-CARUPANO' },
+        { id: 2, descripcion: 'OLT2-N5BDPZ-ZONA3' },
+        { id: 3, descripcion: '202 - OLT-HUAWEI-CARUPANO(Wavered)' },
+      ]
+    );
+
+    const groups = mockDoc
+      .querySelectorAll('#msOpts .ms-group')
+      .map((el) => el.textContent);
+    assert.deepEqual(groups, ['HUBS', 'OLT HUAWEI', 'OLT ZONAS', 'DEL REGISTRO']);
+
+    const opts = mockDoc
+      .querySelectorAll('#msOpts input')
+      .map((cb) => cb.value);
+    assert.deepEqual(opts, [
+      'HUB-CARUPANO',
+      '202 - OLT-HUAWEI-CARUPANO(Wavered)',
+      'OLT2-N5BDPZ-ZONA3',
+      'Equipo Custom X',
+    ]);
+
+    // Fallback to OLT_GROUPS when catalog is empty
+    populateOlts([{ olt: 'Equipo Extra Local' }], []);
+    const fallbackGroups = mockDoc
+      .querySelectorAll('#msOpts .ms-group')
+      .map((el) => el.textContent);
+    for (const expectedGroup of Object.keys(OLT_GROUPS)) {
+      assert.ok(fallbackGroups.includes(expectedGroup));
+    }
+    assert.ok(fallbackGroups.includes('DEL REGISTRO'));
+  });
+});
+
+describe('registerView dynamic catalogs, config, and POST /registros', () => {
+  beforeEach(resetTestEnv);
+
+  it('hydrates #nAna, #sAna, and #cat from catalogs while preserving accent-normalized user selection', () => {
+    mockDoc.getElementById('nAna').value = 'Verónica Cardona';
+    mockDoc.getElementById('sAna').value = 'Verónica Cardona';
+    mockDoc.getElementById('cat').value = 'Avería de Red';
+
+    populateCatalogSelects({
+      analistas: [
+        { id: 1, nombre: 'Andrés Rodríguez' },
+        { id: 2, nombre: 'Veronica Cardona' },
+      ],
+      tiposFalla: [
+        { id: 10, descripcion: 'Averia de Red' },
+        { id: 11, descripcion: 'Corte de Fibra' },
+      ],
+    });
+
+    const nAnaOpts = mockDoc.getElementById('nAna').options.map((o) => o.value);
+    assert.deepEqual(nAnaOpts, ['', 'Andrés Rodríguez', 'Veronica Cardona', 'S/A']);
+    assert.equal(mockDoc.getElementById('nAna').value, 'Veronica Cardona');
+
+    const sAnaOpts = mockDoc.getElementById('sAna').options.map((o) => o.value);
+    assert.deepEqual(sAnaOpts, ['Andrés Rodríguez', 'Veronica Cardona', 'S/A']);
+    assert.equal(mockDoc.getElementById('sAna').value, 'Veronica Cardona');
+
+    const catOpts = mockDoc.getElementById('cat').options.map((o) => o.value);
+    assert.deepEqual(catOpts, ['', 'Averia de Red', 'Corte de Fibra']);
+    assert.equal(mockDoc.getElementById('cat').value, 'Averia de Red');
+  });
+
+  it('configures #cfgApiBase and calls setApiBaseUrl and onConfigSaved on save', async () => {
+    let configSavedCalls = 0;
+    initRegisterView({
+      onEventRegistered: () => {},
+      onConfigSaved: () => {
+        configSavedCalls += 1;
+      },
+    });
+
+    assert.equal(mockDoc.getElementById('cfgApiBase').value, 'api');
+    mockDoc.getElementById('cfgApiBase').value = ' https://noc.example/api ';
+    await mockDoc.getElementById('btnGuardarCfg').click();
+
+    assert.equal(store.apiBaseUrl, 'https://noc.example/api');
+    assert.equal(configSavedCalls, 1);
+    assert.match(mockDoc.getElementById('toast').innerHTML, /Configuración de API guardada/);
+  });
+
+  it('submits POST /registros, uses authoritative res.data, and leaves no phantom row on error', async () => {
+    initMultiselect();
+    populateOlts([], [{ id: 1, descripcion: 'HUB-CARUPANO' }]);
+
+    let registeredRecord = null;
+    initRegisterView({
+      onEventRegistered: (rec) => {
+        registeredRecord = rec;
+      },
+      onConfigSaved: () => {},
+    });
+
+    // Populate required fields
+    mockDoc.getElementById('estado').value = 'INICIO';
+    mockDoc.getElementById('nAna').value = 'David Moro';
+    mockDoc.getElementById('fecha').value = '2026-12-08';
+    mockDoc.getElementById('hora').value = '14:20';
+    mockDoc.getElementById('cat').value = 'Avería de Red';
+    mockDoc.getElementById('obs').value = 'Corte troncal';
+    mockDoc.querySelectorAll('#msOpts input')[0].checked = true;
+
+    // 1) Error case: must NOT add phantom record or clear form
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 500,
+      json: async () => ({ ok: false, error: 'Error de base de datos', code: 'DB_ERROR' }),
+    });
+
+    await mockDoc.getElementById('btnRegistrar').click();
+    assert.equal(store.rows.length, 0);
+    assert.equal(registeredRecord, null);
+    assert.equal(mockDoc.getElementById('obs').value, 'Corte troncal');
+    assert.match(mockDoc.getElementById('toast').innerHTML, /Error de base de datos/);
+
+    // 2) Success case: sends JSON payload with clientUid and id: ''
+    const fetchCalls = [];
+    globalThis.fetch = async (url, opts) => {
+      fetchCalls.push({ url, opts, body: JSON.parse(opts.body) });
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          ok: true,
+          id: 'EV-I-0000407',
+          corr: '0000407',
+          data: {
+            dbId: 407,
+            id: 'EV-I-0000407',
+            estado: 'INICIO',
+            analista: 'David Moro',
+            fecha: '2026-12-08',
+            hora: '14:20',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacion: 'Corte troncal',
+            timestamp: '2026-12-08T14:20:00-04:00',
+            tipoRegistro: 'INICIO',
+          },
+        }),
+      };
+    };
+
+    await mockDoc.getElementById('btnRegistrar').click();
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].url, 'api/registros');
+    assert.equal(fetchCalls[0].body.id, '');
+    assert.ok(fetchCalls[0].body.clientUid);
+    assert.equal(store.rows.length, 1);
+    assert.equal(store.rows[0].dbId, 407);
+    assert.equal(registeredRecord?.id, 'EV-I-0000407');
+    assert.equal(mockDoc.getElementById('obs').value, '');
+    assert.match(mockDoc.getElementById('toast').innerHTML, /EV-I-0000407 registrado/);
+  });
+
+  it('submits follow-up update from #pNew with existing correlativo, fechaAccion, horaAccion, and clientUid', async () => {
+    initMultiselect();
+    populateOlts([], [{ id: 1, descripcion: 'HUB-CARUPANO' }]);
+    applySyncedRows([
+      {
+        dbId: 407,
+        id: 'EV-I-0000407',
+        estado: 'INICIO',
+        analista: 'David Moro',
+        fecha: '2026-12-08',
+        hora: '14:20',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Corte troncal',
+        timestamp: '2026-12-08T14:20:00-04:00',
+        tipoRegistro: 'INICIO',
+      },
+    ]);
+
+    initRegisterView({
+      onEventRegistered: () => {},
+      onConfigSaved: () => {},
+    });
+
+    mockDoc.getElementById('estado').value = 'ACTUALIZACION';
+    mockDoc.getElementById('idEvento').value = 'EV-I-0000407';
+    mockDoc.getElementById('nAna').value = 'David Moro';
+    mockDoc.getElementById('fecha').value = '2026-12-08';
+    mockDoc.getElementById('hora').value = '14:20';
+    mockDoc.getElementById('fechaAcc').value = '2026-12-08';
+    mockDoc.getElementById('horaAcc').value = '15:05';
+    mockDoc.getElementById('cat').value = 'Avería de Red';
+    mockDoc.getElementById('obs').value = 'Empalme en progreso';
+    mockDoc.getElementById('acciones').value = 'Fusión de fibra';
+    mockDoc.querySelectorAll('#msOpts input')[0].checked = true;
+
+    let sentBody = null;
+    globalThis.fetch = async (_url, opts) => {
+      sentBody = JSON.parse(opts.body);
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          ok: true,
+          id: 'EV-A-0000407',
+          corr: '0000407',
+          data: {
+            dbId: 408,
+            id: 'EV-A-0000407',
+            estado: 'ACTUALIZACION',
+            analista: 'David Moro',
+            fecha: '2026-12-08',
+            hora: '14:20',
+            horaAccion: '15:05',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacion: 'Empalme en progreso',
+            acciones: 'Fusión de fibra',
+            timestamp: '2026-12-08T15:05:00-04:00',
+            tipoRegistro: 'ACTUALIZACION',
+          },
+        }),
+      };
+    };
+
+    await mockDoc.getElementById('btnRegistrar').click();
+    assert.equal(sentBody.id, 'EV-A-0000407');
+    assert.equal(sentBody.fechaAccion, '2026-12-08');
+    assert.equal(sentBody.horaAccion, '15:05');
+    assert.equal(sentBody.acciones, 'Fusión de fibra');
+    assert.ok(sentBody.clientUid);
+    assert.equal(store.rows.length, 2);
+  });
+});
+
+describe('sheetModal MySQL POST and 409 conflict handling', () => {
+  beforeEach(resetTestEnv);
+
+  it('handles 409 EVENT_ALREADY_FINALIZED by syncing via onConflict without adding a phantom row or losing modal inputs', async () => {
+    applySyncedRows([
+      {
+        dbId: 100,
+        id: 'EV-I-0000100',
+        estado: 'INICIO',
+        analista: 'David Moro',
+        fecha: '2026-12-08',
+        hora: '08:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Inicio',
+        timestamp: '2026-12-08T08:00:00-04:00',
+        tipoRegistro: 'INICIO',
+      },
+    ]);
+
+    let conflictCalls = 0;
+    let savedCalls = 0;
+    initSheetModal({
+      onSaved: () => {
+        savedCalls += 1;
+      },
+      onConflict: () => {
+        conflictCalls += 1;
+      },
+    });
+
+    openSheet('0000100', 'FINALIZACION');
+    mockDoc.getElementById('sFecha').value = '2026-12-08';
+    mockDoc.getElementById('sHora').value = '10:30';
+    mockDoc.getElementById('sObs').value = 'Restablecido';
+    mockDoc.getElementById('sAcc').value = 'Cambio de patchcord';
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        ok: false,
+        code: 'EVENT_ALREADY_FINALIZED',
+        error: 'Este evento ya se encuentra finalizado',
+      }),
+    });
+
+    await mockDoc.getElementById('btnGuardarCambio').click();
+    assert.equal(store.rows.length, 1);
+    assert.equal(conflictCalls, 1);
+    assert.equal(savedCalls, 0);
+    assert.ok(mockDoc.getElementById('sheet').classList.contains('show'));
+    assert.equal(mockDoc.getElementById('sObs').value, 'Restablecido');
+    assert.match(mockDoc.getElementById('toast').innerHTML, /ya se encuentra finalizado/);
+  });
+
+  it('saves follow-up record via createRegistro with fechaAccion and clientUid and closes modal on success', async () => {
+    applySyncedRows([
+      {
+        dbId: 100,
+        id: 'EV-I-0000100',
+        estado: 'INICIO',
+        analista: 'David Moro',
+        fecha: '2026-12-08',
+        hora: '08:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Inicio',
+        timestamp: '2026-12-08T08:00:00-04:00',
+        tipoRegistro: 'INICIO',
+      },
+    ]);
+
+    let savedRec = null;
+    initSheetModal({
+      onSaved: (rec) => {
+        savedRec = rec;
+      },
+    });
+
+    openSheet('0000100', 'ACTUALIZACION');
+    mockDoc.getElementById('sFecha').value = '2026-12-08';
+    mockDoc.getElementById('sHora').value = '09:15';
+    mockDoc.getElementById('sObs').value = 'Equipo en sitio';
+
+    let sentBody = null;
+    globalThis.fetch = async (_url, opts) => {
+      sentBody = JSON.parse(opts.body);
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          ok: true,
+          id: 'EV-A-0000100',
+          corr: '0000100',
+          data: {
+            dbId: 101,
+            id: 'EV-A-0000100',
+            estado: 'ACTUALIZACION',
+            analista: 'David Moro',
+            fecha: '2026-12-08',
+            hora: '08:00',
+            horaAccion: '09:15',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacion: 'Equipo en sitio',
+            timestamp: '2026-12-08T09:15:00-04:00',
+            tipoRegistro: 'ACTUALIZACION',
+          },
+        }),
+      };
+    };
+
+    await mockDoc.getElementById('btnGuardarCambio').click();
+    assert.equal(sentBody.fechaAccion, '2026-12-08');
+    assert.ok(sentBody.clientUid);
+    assert.equal(store.rows.length, 2);
+    assert.equal(savedRec?.id, 'EV-A-0000100');
+    assert.equal(mockDoc.getElementById('sheet').classList.contains('show'), false);
+  });
+});
+
+describe('cierreView MySQL persistence', () => {
+  beforeEach(resetTestEnv);
+
+  it('handles persisted, MIGRATION_REQUIRED, and HTTP error responses from saveCierreJornada', async () => {
+    initCierreView();
+    prepareCierre();
+
+    let sentPayload = null;
+    globalThis.fetch = async (_url, opts) => {
+      sentPayload = JSON.parse(opts.body);
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({ ok: true, persisted: true, id: 7 }),
+      };
+    };
+
+    await mockDoc.getElementById('btnGuardarCierre').click();
+    assert.equal(Object.hasOwn(sentPayload, 'action'), false);
+    assert.equal(Object.hasOwn(sentPayload, 'archivoDestino'), false);
+    assert.match(mockDoc.getElementById('toast').innerHTML, /Reporte de cierre guardado en MySQL/);
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 501,
+      json: async () => ({
+        ok: false,
+        code: 'MIGRATION_REQUIRED',
+        error: 'La tabla cierres_jornada no está instalada',
+      }),
+    });
+
+    await mockDoc.getElementById('btnGuardarCierre').click();
+    assert.match(mockDoc.getElementById('toast').innerHTML, /001_enhancements\.sql/);
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 500,
+      json: async () => ({ ok: false, error: 'Fallo al guardar cierre' }),
+    });
+
+    await mockDoc.getElementById('btnGuardarCierre').click();
+    assert.match(mockDoc.getElementById('toast').innerHTML, /Fallo al guardar cierre/);
+  });
+});
+
+describe('main.js catalog loading, incremental sync, and full resync', () => {
+  beforeEach(resetTestEnv);
+
+  it('loads catalogs with cache fallback and syncs incrementally with full resync when needed', async () => {
+    setCatalogs({
+      analistas: [{ id: 1, nombre: 'Cache Analista' }],
+      tiposFalla: [{ id: 2, descripcion: 'Cache Falla' }],
+      equipos: [{ id: 3, descripcion: 'HUB-CACHE' }],
+    });
+
+    globalThis.fetch = async () => {
+      throw new Error('Network offline');
+    };
+    await loadCatalogsFromApi();
+    assert.deepEqual(
+      mockDoc.getElementById('nAna').options.map((o) => o.value),
+      ['', 'Cache Analista', 'S/A']
+    );
+
+    const requestedUrls = [];
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(url);
+      if (url.startsWith('api/catalogs')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: {
+              analistas: [{ id: 1, nombre: 'API Analista' }],
+              tiposFalla: [{ id: 2, descripcion: 'API Falla' }],
+              equipos: [{ id: 3, descripcion: 'HUB-API' }],
+            },
+          }),
+        };
+      }
+      if (url.includes('since_id=5')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: [],
+            maxId: 5,
+            totalCount: 0, // forces needsFullResync
+          }),
+        };
+      }
+      if (url.startsWith('api/registros')) {
+        // Full fetch after reset vs initial full fetch
+        const isResync = requestedUrls.filter((u) => u.startsWith('api/registros')).length > 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: isResync
+              ? []
+              : [
+                  {
+                    dbId: 5,
+                    id: 'EV-I-0000005',
+                    estado: 'INICIO',
+                    fecha: '2026-12-08',
+                    hora: '10:00',
+                    tipoFalla: 'API Falla',
+                    olt: 'HUB-API',
+                    observacion: 'Inicial',
+                    timestamp: '2026-12-08T10:00:00-04:00',
+                  },
+                ],
+            maxId: isResync ? 0 : 5,
+            totalCount: isResync ? 0 : 1,
+          }),
+        };
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    await loadCatalogsFromApi();
+    assert.deepEqual(
+      mockDoc.getElementById('nAna').options.map((o) => o.value),
+      ['', 'API Analista', 'S/A']
+    );
+
+    // Full sync because store.lastDbId === 0
+    await sync(false);
+    assert.equal(store.lastDbId, 5);
+    assert.equal(store.rows.length, 1);
+
+    // Incremental sync detects totalCount mismatch -> triggers full resync
+    await sync(false);
+    assert.ok(requestedUrls.some((u) => u.includes('since_id=5')));
+    assert.equal(store.lastDbId, 0);
+    assert.equal(store.rows.length, 0);
+
+    // Bootstrap hydrates cached state and schedules polling
+    requestedUrls.length = 0;
+    bootstrap();
+    assert.equal(intervalCalls.length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // Concurrent sync guard drops overlapping polling call while in-flight
+    let resolveSlowFetch;
+    let slowCount = 0;
+    globalThis.fetch = () => {
+      slowCount += 1;
+      return new Promise((resolve) => {
+        resolveSlowFetch = () =>
+          resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              data: [],
+              maxId: store.lastDbId,
+              totalCount: store.rows.length,
+            }),
+          });
+      });
+    };
+
+    const p1 = sync(false);
+    const p2 = sync(false);
+    assert.equal(slowCount, 1);
+    resolveSlowFetch();
+    await Promise.all([p1, p2]);
+    assert.equal(slowCount, 1);
+  });
+});

@@ -10,9 +10,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=42">
-  <link rel="stylesheet" href="css/layout.css?v=42">
-  <link rel="stylesheet" href="css/components.css?v=42">
+  <link rel="stylesheet" href="css/variables.css?v=43">
+  <link rel="stylesheet" href="css/layout.css?v=43">
+  <link rel="stylesheet" href="css/components.css?v=43">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -143,7 +143,7 @@
         <polyline points="7 10 12 15 17 10" />
         <line x1="12" y1="15" x2="12" y2="3" />
       </symbol>
-      <symbol id="icon-file-spreadsheet" viewBox="0 0 24 24">
+      <symbol id="icon-file-table" viewBox="0 0 24 24">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
         <polyline points="14 2 14 8 20 8" />
         <path d="M8 13h2" />
@@ -422,12 +422,11 @@
           <details>
             <summary class="summary-with-icon">
               <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-settings"></use></svg>
-              <span>Opcional: URL del registro e IDs atómicos</span>
+              <span>Configuración de conexión API MySQL</span>
             </summary>
-            <p class="settings-hint">Cambia el Drive sin volver a publicar:</p>
-            <input id="cfgFeed" placeholder="https://script.google.com/macros/s/.../exec">
-            <input id="cfgAtomic" class="mt-sm" placeholder="URL para IDs atómicos (opcional)">
-            <button type="button" class="btn ghost w-full mt-sm" id="btnGuardarCfg">Guardar</button>
+            <p class="settings-hint">URL base de la API REST (por defecto "api" en el mismo servidor XAMPP, o URL completa si el frontend está en otro dominio):</p>
+            <input id="cfgApiBase" placeholder="api">
+            <button type="button" class="btn ghost w-full mt-sm" id="btnGuardarCfg">Guardar conexión</button>
           </details>
         </div>
       </section>
@@ -542,7 +541,7 @@
           <div class="acts">
             <button type="button" class="btn ghost big" id="btnGuardarCierre">
               <svg class="icon" aria-hidden="true"><use href="#icon-save"></use></svg>
-              <span>Generar y guardar en Drive</span>
+              <span>Guardar cierre en MySQL</span>
             </button>
             <button type="button" class="btn wa big" id="btnCopiarCierre">
               <svg class="icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
@@ -584,7 +583,7 @@
           <div class="export-summary" id="eSummary">0 evento(s) consolidado(s) listo(s) para descargar.</div>
           <div class="acts">
             <button type="button" class="btn big" id="btnExportCsv">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-spreadsheet"></use></svg>
+              <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
               <span>Descargar CSV (Excel)</span>
             </button>
             <button type="button" class="btn ghost big" id="btnExportJson">
@@ -678,6 +677,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=42"></script>
+  <script type="module" src="js/main.js?v=43"></script>
 </body>
 </html>
