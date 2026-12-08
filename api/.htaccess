@@ -1,12 +1,22 @@
 Options -Indexes
 DirectoryIndex index.php
 
+<FilesMatch "(?i)^config.*\.php$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
     # Bloquear acceso web directo a código fuente interno y archivos de configuración
-    RewriteRule ^src(/|$) - [F,L]
-    RewriteRule ^config.*\.php$ - [F,L]
+    RewriteRule ^src(/|$) - [NC,F,L]
+    RewriteRule ^config.*\.php(/|$) - [NC,F,L]
 
     # Reescribir rutas no físicas hacia index.php preservando el método HTTP (incluido OPTIONS)
     RewriteCond %{REQUEST_FILENAME} !-f
