@@ -1,89 +1,136 @@
 import {
-  DEFAULT_FEED,
-  LEGACY_DEFAULT_FEEDS,
-  SPREADSHEET_ID,
+  DB_SCHEMA_ID,
+  DEFAULT_API_BASE,
   STORAGE_KEY,
 } from '../config.js';
 
 const KEYS = {
-  feed: `${STORAGE_KEY}_feed`,
-  atomic: `${STORAGE_KEY}_atomic`,
+  apiBase: `${STORAGE_KEY}_api_base`,
+  catalogs: `${STORAGE_KEY}_catalogs`,
   rows: `${STORAGE_KEY}_rows`,
   inbox: `${STORAGE_KEY}_bandeja`,
   collapsed: `${STORAGE_KEY}_col`,
   dbId: `${STORAGE_KEY}_db_id`,
   theme: `${STORAGE_KEY}_theme`,
+  legacyFeed: `${STORAGE_KEY}_feed`,
+  legacyAtomic: `${STORAGE_KEY}_atomic`,
 };
 
+const EMPTY_CATALOGS = Object.freeze({
+  analistas: [],
+  tiposFalla: [],
+  equipos: [],
+});
+
+function removeLegacyKey(storage, key) {
+  if (typeof storage.removeItem === 'function') {
+    storage.removeItem(key);
+    return;
+  }
+  if (storage.getItem(key) !== null) {
+    storage.setItem(key, '');
+  }
+}
+
 /**
- * Migrates cached feed URL and clears stale rows once when switching to a new default Spreadsheet.
+ * Migrates cached browser storage from legacy Spreadsheet/Apps Script keys to the MySQL REST API schema.
  */
 export function migrateDatabaseStorage(storage = globalThis.localStorage) {
   try {
     if (!storage) return false;
-    if (storage.getItem(KEYS.dbId) === SPREADSHEET_ID) {
+    if (storage.getItem(KEYS.dbId) === DB_SCHEMA_ID) {
       return false;
     }
-    const currentFeed = storage.getItem(KEYS.feed) || '';
-    if (!currentFeed || LEGACY_DEFAULT_FEEDS.includes(currentFeed)) {
-      storage.setItem(KEYS.feed, DEFAULT_FEED);
-      storage.setItem(KEYS.rows, '[]');
-    }
-    storage.setItem(KEYS.dbId, SPREADSHEET_ID);
+
+    removeLegacyKey(storage, KEYS.legacyFeed);
+    removeLegacyKey(storage, KEYS.legacyAtomic);
+    storage.setItem(KEYS.rows, '[]');
+    storage.setItem(KEYS.dbId, DB_SCHEMA_ID);
     return true;
   } catch {
     return false;
   }
 }
 
-function readString(key, fallback = '') {
+function readString(key, fallback = '', storage = globalThis.localStorage) {
   try {
-    const val = localStorage.getItem(key);
+    if (!storage) return fallback;
+    const val = storage.getItem(key);
     return val !== null ? val : fallback;
   } catch {
     return fallback;
   }
 }
 
-function writeString(key, value) {
+function writeString(key, value, storage = globalThis.localStorage) {
   try {
-    localStorage.setItem(key, value);
+    if (!storage) return;
+    storage.setItem(key, value);
   } catch {
     // Ignore storage quota or private-mode errors
   }
 }
 
-function readJson(key, fallback) {
+function readJson(key, fallback, storage = globalThis.localStorage) {
   try {
-    const raw = localStorage.getItem(key);
+    if (!storage) return fallback;
+    const raw = storage.getItem(key);
     return raw ? JSON.parse(raw) : fallback;
   } catch {
     return fallback;
   }
 }
 
-function writeJson(key, value) {
+function writeJson(key, value, storage = globalThis.localStorage) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    if (!storage) return;
+    storage.setItem(key, JSON.stringify(value));
   } catch {
     // Ignore storage quota or private-mode errors
   }
 }
 
-export function loadFeedUrl() {
-  return readString(KEYS.feed, DEFAULT_FEED) || DEFAULT_FEED;
+function normalizeCatalogs(catalogs) {
+  if (!catalogs || typeof catalogs !== 'object') {
+    return { analistas: [], tiposFalla: [], equipos: [] };
+  }
+  return {
+    analistas: Array.isArray(catalogs.analistas) ? catalogs.analistas : [],
+    tiposFalla: Array.isArray(catalogs.tiposFalla) ? catalogs.tiposFalla : [],
+    equipos: Array.isArray(catalogs.equipos) ? catalogs.equipos : [],
+  };
 }
 
-export function saveFeedUrl(url) {
-  writeString(KEYS.feed, url);
+/**
+ * Loads the configured REST API base URL or falls back to DEFAULT_API_BASE ('api').
+ */
+export function loadApiBaseUrl(storage = globalThis.localStorage) {
+  const raw = readString(KEYS.apiBase, DEFAULT_API_BASE, storage);
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  return trimmed || DEFAULT_API_BASE;
 }
 
-export function loadAtomicUrl() {
-  return readString(KEYS.atomic, '');
+/**
+ * Persists a custom REST API base URL (or resets to DEFAULT_API_BASE when empty).
+ */
+export function saveApiBaseUrl(url, storage = globalThis.localStorage) {
+  const normalized = typeof url === 'string' ? url.trim() : '';
+  writeString(KEYS.apiBase, normalized || DEFAULT_API_BASE, storage);
 }
 
-export function saveAtomicUrl(url) {
-  writeString(KEYS.atomic, url);
+/**
+ * Loads cached catalog lists ({ analistas, tiposFalla, equipos }) with safe empty defaults.
+ */
+export function loadCatalogs(storage = globalThis.localStorage) {
+  const parsed = readJson(KEYS.catalogs, EMPTY_CATALOGS, storage);
+  return normalizeCatalogs(parsed);
+}
+
+/**
+ * Persists normalized catalog lists ({ analistas, tiposFalla, equipos }).
+ */
+export function saveCatalogs(catalogs, storage = globalThis.localStorage) {
+  writeJson(KEYS.catalogs, normalizeCatalogs(catalogs), storage);
 }
 
 export function loadRows() {

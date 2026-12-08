@@ -1,59 +1,152 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_FEED,
-  LEGACY_DEFAULT_FEEDS,
-  SPREADSHEET_ID,
+  DB_SCHEMA_ID,
+  DEFAULT_API_BASE,
   STORAGE_KEY,
 } from '../js/config.js';
-import { loadTheme, migrateDatabaseStorage, saveTheme } from '../js/services/storage.js';
+import {
+  loadApiBaseUrl,
+  loadCatalogs,
+  loadTheme,
+  migrateDatabaseStorage,
+  saveApiBaseUrl,
+  saveCatalogs,
+  saveTheme,
+} from '../js/services/storage.js';
 
 function createMemoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
   return {
     getItem: (key) => (data.has(key) ? data.get(key) : null),
     setItem: (key, val) => data.set(key, String(val)),
+    removeItem: (key) => data.delete(key),
   };
 }
 
 describe('database storage migration', () => {
-  it('migrates legacy default feed to the new spreadsheet feed and clears stale cached rows', () => {
+  it('removes legacy spreadsheet keys, clears stale cached rows, and sets DB_SCHEMA_ID', () => {
     const mockStorage = createMemoryStorage({
-      [`${STORAGE_KEY}_feed`]: LEGACY_DEFAULT_FEEDS[0],
+      [`${STORAGE_KEY}_feed`]: 'https://script.google.com/macros/s/LEGACY/exec',
+      [`${STORAGE_KEY}_atomic`]: 'https://script.google.com/macros/s/ATOMIC/exec',
       [`${STORAGE_KEY}_rows`]: '[{"id":"EV-I-0000001"}]',
     });
 
     const migrated = migrateDatabaseStorage(mockStorage);
     assert.equal(migrated, true);
-    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_feed`), DEFAULT_FEED);
+    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_feed`), null);
+    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_atomic`), null);
     assert.equal(mockStorage.getItem(`${STORAGE_KEY}_rows`), '[]');
-    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_db_id`), SPREADSHEET_ID);
+    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_db_id`), DB_SCHEMA_ID);
   });
 
-  it('is idempotent once db_id matches SPREADSHEET_ID', () => {
+  it('is idempotent once db_id matches DB_SCHEMA_ID', () => {
     const mockStorage = createMemoryStorage({
-      [`${STORAGE_KEY}_feed`]: DEFAULT_FEED,
+      [`${STORAGE_KEY}_api_base`]: 'https://noc.example.com/api',
       [`${STORAGE_KEY}_rows`]: '[{"id":"EV-I-0000137"}]',
-      [`${STORAGE_KEY}_db_id`]: SPREADSHEET_ID,
+      [`${STORAGE_KEY}_db_id`]: DB_SCHEMA_ID,
     });
 
     const migratedAgain = migrateDatabaseStorage(mockStorage);
     assert.equal(migratedAgain, false);
     assert.equal(mockStorage.getItem(`${STORAGE_KEY}_rows`), '[{"id":"EV-I-0000137"}]');
+    assert.equal(
+      mockStorage.getItem(`${STORAGE_KEY}_api_base`),
+      'https://noc.example.com/api'
+    );
   });
 
-  it('preserves a custom non-legacy feed URL while recording db_id', () => {
-    const customUrl = 'https://script.google.com/macros/s/CUSTOM_DEPLOYMENT/exec';
-    const mockStorage = createMemoryStorage({
-      [`${STORAGE_KEY}_feed`]: customUrl,
-      [`${STORAGE_KEY}_rows`]: '[{"id":"EV-I-0000999"}]',
-    });
+  it('preserves existing custom api_base and tolerates storage mocks without removeItem', () => {
+    const data = new Map([
+      [`${STORAGE_KEY}_feed`, 'https://script.google.com/macros/s/OLD/exec'],
+      [`${STORAGE_KEY}_atomic`, 'https://script.google.com/macros/s/OLD_ATOMIC/exec'],
+      [`${STORAGE_KEY}_api_base`, 'https://api.custom.dev/noc'],
+      [`${STORAGE_KEY}_rows`, '[{"id":"EV-I-0000999"}]'],
+    ]);
+    const minimalStorage = {
+      getItem: (key) => (data.has(key) ? data.get(key) : null),
+      setItem: (key, val) => data.set(key, String(val)),
+    };
 
-    const migrated = migrateDatabaseStorage(mockStorage);
+    const migrated = migrateDatabaseStorage(minimalStorage);
     assert.equal(migrated, true);
-    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_feed`), customUrl);
-    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_rows`), '[{"id":"EV-I-0000999"}]');
-    assert.equal(mockStorage.getItem(`${STORAGE_KEY}_db_id`), SPREADSHEET_ID);
+    assert.equal(minimalStorage.getItem(`${STORAGE_KEY}_feed`), '');
+    assert.equal(minimalStorage.getItem(`${STORAGE_KEY}_atomic`), '');
+    assert.equal(minimalStorage.getItem(`${STORAGE_KEY}_rows`), '[]');
+    assert.equal(
+      minimalStorage.getItem(`${STORAGE_KEY}_api_base`),
+      'https://api.custom.dev/noc'
+    );
+    assert.equal(minimalStorage.getItem(`${STORAGE_KEY}_db_id`), DB_SCHEMA_ID);
+  });
+});
+
+describe('api base URL storage', () => {
+  it('defaults to DEFAULT_API_BASE when unset, empty, or storage throws', () => {
+    assert.equal(loadApiBaseUrl(createMemoryStorage()), DEFAULT_API_BASE);
+    assert.equal(
+      loadApiBaseUrl(createMemoryStorage({ [`${STORAGE_KEY}_api_base`]: '   ' })),
+      DEFAULT_API_BASE
+    );
+    assert.equal(
+      loadApiBaseUrl({
+        getItem() {
+          throw new Error('SecurityError');
+        },
+      }),
+      DEFAULT_API_BASE
+    );
+  });
+
+  it('saves and loads a trimmed custom api_base and falls back to default when cleared', () => {
+    const mockStorage = createMemoryStorage();
+    saveApiBaseUrl('  https://noc.example.com/api  ', mockStorage);
+    assert.equal(loadApiBaseUrl(mockStorage), 'https://noc.example.com/api');
+
+    saveApiBaseUrl('   ', mockStorage);
+    assert.equal(loadApiBaseUrl(mockStorage), DEFAULT_API_BASE);
+  });
+});
+
+describe('catalogs storage', () => {
+  it('returns empty default catalog arrays when unset or malformed', () => {
+    assert.deepEqual(loadCatalogs(createMemoryStorage()), {
+      analistas: [],
+      tiposFalla: [],
+      equipos: [],
+    });
+    assert.deepEqual(
+      loadCatalogs(createMemoryStorage({ [`${STORAGE_KEY}_catalogs`]: '{bad-json' })),
+      {
+        analistas: [],
+        tiposFalla: [],
+        equipos: [],
+      }
+    );
+    assert.deepEqual(
+      loadCatalogs(
+        createMemoryStorage({
+          [`${STORAGE_KEY}_catalogs`]: JSON.stringify({ analistas: ['Ana'], tiposFalla: null }),
+        })
+      ),
+      {
+        analistas: ['Ana'],
+        tiposFalla: [],
+        equipos: [],
+      }
+    );
+  });
+
+  it('saves and loads normalized catalogs structure', () => {
+    const mockStorage = createMemoryStorage();
+    const catalogs = {
+      analistas: [{ id: 1, nombre: 'Jose' }],
+      tiposFalla: [{ id: 2, descripcion: 'CORTE DE FIBRA' }],
+      equipos: [{ id: 3, descripcion: 'HUB-CARUPANO' }],
+    };
+
+    saveCatalogs(catalogs, mockStorage);
+    assert.deepEqual(loadCatalogs(mockStorage), catalogs);
   });
 });
 

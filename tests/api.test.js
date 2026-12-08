@@ -1,182 +1,315 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { requestNextEventId, resolveNewEventId, sendEventPayload } from '../js/services/api.js';
+import {
+  ApiError,
+  buildApiUrl,
+  createRegistro,
+  fetchCatalogs,
+  fetchCierres,
+  fetchHealth,
+  fetchRegistros,
+  saveCierreJornada,
+} from '../js/services/api.js';
 
-describe('api atomic ID reservation', () => {
-  it('requests next_id appending query separator properly and parses valid JSON response', async () => {
-    const requestedUrls = [];
-    const mockFetch = async (url) => {
-      requestedUrls.push(url);
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ ok: true, corr: '0000276', id: 'EV-I-0000276' }),
-      };
-    };
-
-    const res1 = await requestNextEventId('https://script.google.com/macros/s/ABC/exec', mockFetch);
-    assert.deepEqual(res1, { corr: '0000276', id: 'EV-I-0000276' });
-    assert.match(requestedUrls[0], /\?action=next_id&t=\d+$/);
-
-    const res2 = await requestNextEventId('https://script.google.com/macros/s/ABC/exec?env=prod', mockFetch);
-    assert.deepEqual(res2, { corr: '0000276', id: 'EV-I-0000276' });
-    assert.match(requestedUrls[1], /&action=next_id&t=\d+$/);
-  });
-
-  it('zero-pads numeric corr when server returns unpadded correlativo', async () => {
-    const mockFetch = async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ ok: true, corr: 276 }),
-    });
-
-    const res = await requestNextEventId('https://example.com/exec', mockFetch);
-    assert.deepEqual(res, { corr: '0000276', id: 'EV-I-0000276' });
-  });
-
-  it('rejects legacy array payloads and HTTP error statuses', async () => {
-    await assert.rejects(
-      () =>
-        requestNextEventId('https://example.com/exec', async () => ({
-          ok: true,
-          status: 200,
-          json: async () => [{ id: 'EV-I-0000001' }],
-        })),
-      /Invalid atomic ID payload/
+describe('buildApiUrl', () => {
+  it('handles relative, root-relative, and absolute base URLs cleanly', () => {
+    assert.equal(buildApiUrl('api', '/health'), 'api/health');
+    assert.equal(buildApiUrl('/api', '/health'), '/api/health');
+    assert.equal(
+      buildApiUrl('https://noc.example.com/api/', '/registros'),
+      'https://noc.example.com/api/registros'
     );
-
-    await assert.rejects(
-      () =>
-        requestNextEventId('https://example.com/exec', async () => ({
-          ok: false,
-          status: 500,
-        })),
-      /HTTP 500/
-    );
+    assert.equal(buildApiUrl('/', 'catalogs'), '/catalogs');
   });
 
-  it('prefers atomicUrl over feedUrl when configured and marks atomic: true', async () => {
-    const calledWith = [];
-    const result = await resolveNewEventId({
-      atomicUrl: 'https://atomic.example/exec',
-      feedUrl: 'https://feed.example/exec',
-      rows: [{ id: 'EV-I-0000275' }],
-      requestIdFn: async (url) => {
-        calledWith.push(url);
-        return { corr: '0000278', id: 'EV-I-0000278' };
-      },
+  it('appends defined non-empty query parameters and skips undefined, null, and empty string', () => {
+    const url = buildApiUrl('api', '/registros', {
+      since_id: 406,
+      estado: '',
+      q: undefined,
+      limit: null,
+      t: 1700000000,
     });
-
-    assert.deepEqual(calledWith, ['https://atomic.example/exec']);
-    assert.deepEqual(result, { corr: '0000278', id: 'EV-I-0000278', atomic: true });
+    assert.equal(url, 'api/registros?since_id=406&t=1700000000');
   });
+});
 
-  it('falls back safely to getNextCorrelativo(rows) on network error or legacy array response', async () => {
-    const rows = [{ id: 'EV-I-0000275' }, { id: 'EV-A-0000251' }];
-
-    const fromNetworkError = await resolveNewEventId({
-      feedUrl: 'https://feed.example/exec',
-      rows,
-      requestIdFn: async () => {
-        throw new Error('Network error');
-      },
-    });
-    assert.deepEqual(fromNetworkError, { corr: '0000276', id: 'EV-I-0000276', atomic: false });
-
-    const fromLegacyArray = await resolveNewEventId({
-      feedUrl: 'https://feed.example/exec',
-      rows,
-      requestIdFn: (url) =>
-        requestNextEventId(url, async () => ({
-          ok: true,
-          status: 200,
-          json: async () => [],
-        })),
-    });
-    assert.deepEqual(fromLegacyArray, { corr: '0000276', id: 'EV-I-0000276', atomic: false });
-  });
-
-  it('fetches fresh feed when atomic endpoint fails and local rows are stale or empty', async () => {
-    const result = await resolveNewEventId({
-      feedUrl: 'https://feed.example/exec',
-      rows: [],
-      requestIdFn: async () => {
-        throw new Error('Legacy endpoint');
-      },
-      fetchFeedFn: async () => [
-        { id: 'EV-I-0000279' },
-        { id: 'EV-F-0000279' },
-      ],
-    });
-    assert.deepEqual(result, { corr: '0000280', id: 'EV-I-0000280', atomic: false });
-  });
-
-  it('rejects ID allocation when offline with empty local rows and fetchFeedFn fails', async () => {
-    await assert.rejects(
-      () =>
-        resolveNewEventId({
-          feedUrl: 'https://feed.example/exec',
-          rows: [],
-          requestIdFn: async () => {
-            throw new Error('Offline');
-          },
-          fetchFeedFn: async () => {
-            throw new Error('Offline');
-          },
-        }),
-      /Sin conexión para generar un ID seguro/
-    );
-  });
-
-  it('prefers CORS POST response with server-assigned ID and falls back to no-cors on fetch throw', async () => {
+describe('fetchHealth and fetchCatalogs', () => {
+  it('fetches health status with no-store cache and Accept JSON header', async () => {
     const calls = [];
-    const corsSuccessFetch = async (url, opts) => {
+    const mockFetch = async (url, opts) => {
       calls.push({ url, opts });
       return {
         ok: true,
         status: 200,
-        json: async () => ({ ok: true, id: 'EV-I-0000281', corr: '0000281', reassigned: true, deduplicated: false }),
+        json: async () => ({
+          ok: true,
+          database: 'connected',
+          capabilities: { hasCierresTable: true },
+        }),
       };
     };
 
-    const confirmedRes = await sendEventPayload(
-      'https://feed.example/exec',
-      { id: 'EV-I-0000280', estado: 'INICIO' },
-      corsSuccessFetch
-    );
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].opts.mode, undefined);
-    assert.deepEqual(confirmedRes, {
-      confirmed: true,
+    const health = await fetchHealth('api', mockFetch);
+    assert.match(calls[0].url, /^api\/health\?t=\d+$/);
+    assert.equal(calls[0].opts.method, 'GET');
+    assert.equal(calls[0].opts.cache, 'no-store');
+    assert.equal(calls[0].opts.headers.Accept, 'application/json');
+    assert.deepEqual(health, {
       ok: true,
-      id: 'EV-I-0000281',
-      corr: '0000281',
+      database: 'connected',
+      capabilities: { hasCierresTable: true },
+    });
+  });
+
+  it('fetches catalogs from GET /catalogs', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: {
+            analistas: [{ id: 1, nombre: 'Jose' }],
+            tiposFalla: [{ id: 2, descripcion: 'CORTE DE FIBRA' }],
+            equipos: [{ id: 3, descripcion: 'HUB-CARUPANO' }],
+          },
+        }),
+      };
+    };
+
+    const catalogs = await fetchCatalogs('/api', mockFetch);
+    assert.match(calls[0].url, /^\/api\/catalogs\?t=\d+$/);
+    assert.deepEqual(catalogs, {
+      analistas: [{ id: 1, nombre: 'Jose' }],
+      tiposFalla: [{ id: 2, descripcion: 'CORTE DE FIBRA' }],
+      equipos: [{ id: 3, descripcion: 'HUB-CARUPANO' }],
+    });
+  });
+});
+
+describe('fetchRegistros', () => {
+  it('fetches full list when no filters are supplied', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: [{ id: 'EV-I-0000406', estado: 'INICIO' }],
+          maxId: 406,
+          totalCount: 406,
+        }),
+      };
+    };
+
+    const res = await fetchRegistros('api', {}, mockFetch);
+    assert.match(calls[0].url, /^api\/registros\?t=\d+$/);
+    assert.deepEqual(res, {
+      data: [{ id: 'EV-I-0000406', estado: 'INICIO' }],
+      maxId: 406,
+      totalCount: 406,
+    });
+  });
+
+  it('passes incremental and search filters as query params', async () => {
+    const calls = [];
+    const mockFetch = async (url) => {
+      calls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: [],
+          maxId: 410,
+          totalCount: 410,
+        }),
+      };
+    };
+
+    const res = await fetchRegistros(
+      'https://noc.example.com/api/',
+      { sinceId: 406, estado: 'INICIO', q: 'FIBRA', limit: 50 },
+      mockFetch
+    );
+    assert.match(
+      calls[0],
+      /^https:\/\/noc\.example\.com\/api\/registros\?since_id=406&estado=INICIO&q=FIBRA&limit=50&t=\d+$/
+    );
+    assert.deepEqual(res, { data: [], maxId: 410, totalCount: 410 });
+  });
+});
+
+describe('createRegistro', () => {
+  it('sends POST /registros as JSON and returns server assignment metadata', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          ok: true,
+          data: { id: 'EV-I-0000407', estado: 'INICIO' },
+          id: 'EV-I-0000407',
+          corr: '0000407',
+          reassigned: true,
+          deduplicated: false,
+        }),
+      };
+    };
+
+    const payload = { estado: 'INICIO', equipo: 'HUB-CARUPANO' };
+    const res = await createRegistro('api', payload, mockFetch);
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'api/registros');
+    assert.equal(calls[0].opts.method, 'POST');
+    assert.equal(calls[0].opts.cache, 'no-store');
+    assert.equal(calls[0].opts.mode, undefined);
+    assert.equal(calls[0].opts.headers['Content-Type'], 'application/json');
+    assert.equal(calls[0].opts.headers.Accept, 'application/json');
+    assert.equal(calls[0].opts.body, JSON.stringify(payload));
+    assert.deepEqual(res, {
+      ok: true,
+      data: { id: 'EV-I-0000407', estado: 'INICIO' },
+      id: 'EV-I-0000407',
+      corr: '0000407',
       reassigned: true,
       deduplicated: false,
     });
+  });
 
-    const fallbackCalls = [];
-    const corsBlockedFetch = async (url, opts) => {
-      fallbackCalls.push(opts.mode || 'cors');
-      if (!opts.mode) {
-        throw new TypeError('CORS blocked');
-      }
-      return { ok: false, status: 0 };
+  it('throws ApiError with status, code, and message on 400, 409, and 500 without no-cors fallback', async () => {
+    for (const [status, code, errorMsg] of [
+      [400, 'MISSING_REQUIRED_FIELDS', 'Faltan campos obligatorios'],
+      [409, 'DUPLICATE_FINALIZACION', 'El evento ya fue finalizado'],
+      [500, 'INTERNAL_ERROR', 'Error interno del servidor'],
+    ]) {
+      const calls = [];
+      const mockFetch = async (url, opts) => {
+        calls.push({ url, opts });
+        return {
+          ok: false,
+          status,
+          json: async () => ({
+            ok: false,
+            error: errorMsg,
+            code,
+            details: { status },
+          }),
+        };
+      };
+
+      await assert.rejects(
+        () => createRegistro('api', { estado: 'INICIO' }, mockFetch),
+        (err) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, status);
+          assert.equal(err.code, code);
+          assert.equal(err.message, errorMsg);
+          assert.deepEqual(err.details, { status });
+          return true;
+        }
+      );
+      assert.equal(calls.length, 1);
+    }
+  });
+});
+
+describe('cierres endpoints', () => {
+  it('saveCierreJornada returns persisted result on 201', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          ok: true,
+          persisted: true,
+          id: 14,
+          data: { id: 14, turno: 'DIURNO' },
+        }),
+      };
     };
 
-    const fallbackRes = await sendEventPayload(
-      'https://feed.example/exec',
-      { id: 'EV-I-0000280', estado: 'INICIO' },
-      corsBlockedFetch
-    );
-    assert.deepEqual(fallbackCalls, ['cors', 'no-cors']);
-    assert.deepEqual(fallbackRes, {
-      confirmed: false,
+    const res = await saveCierreJornada('api', { turno: 'DIURNO' }, mockFetch);
+    assert.equal(calls[0].url, 'api/cierres');
+    assert.equal(calls[0].opts.method, 'POST');
+    assert.equal(calls[0].opts.headers['Content-Type'], 'application/json');
+    assert.deepEqual(res, { ok: true, persisted: true, id: 14 });
+  });
+
+  it('saveCierreJornada handles 501 MIGRATION_REQUIRED gracefully without throwing', async () => {
+    const mockFetch = async () => ({
       ok: false,
-      id: 'EV-I-0000280',
-      corr: '',
-      reassigned: false,
-      deduplicated: false,
+      status: 501,
+      json: async () => ({
+        ok: false,
+        error: 'La tabla cierres_jornada no está instalada',
+        code: 'MIGRATION_REQUIRED',
+      }),
+    });
+
+    const res = await saveCierreJornada('api', { turno: 'DIURNO' }, mockFetch);
+    assert.deepEqual(res, {
+      ok: false,
+      persisted: false,
+      id: null,
+      code: 'MIGRATION_REQUIRED',
+      message: 'La tabla cierres_jornada no está instalada',
+    });
+  });
+
+  it('saveCierreJornada throws ApiError on other HTTP errors like 400 and 500', async () => {
+    for (const [status, code, msg] of [
+      [400, 'MISSING_REQUIRED_FIELDS', 'Faltan campos'],
+      [500, 'INTERNAL_ERROR', 'Error de base de datos'],
+    ]) {
+      await assert.rejects(
+        () =>
+          saveCierreJornada('api', { turno: 'DIURNO' }, async () => ({
+            ok: false,
+            status,
+            json: async () => ({ ok: false, code, error: msg }),
+          })),
+        (err) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, status);
+          assert.equal(err.code, code);
+          assert.equal(err.message, msg);
+          return true;
+        }
+      );
+    }
+  });
+
+  it('fetchCierres fetches GET /cierres and returns data and migrationRequired', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: [{ id: 1, turno: 'DIURNO' }],
+          migrationRequired: false,
+        }),
+      };
+    };
+
+    const res = await fetchCierres('api', mockFetch);
+    assert.match(calls[0].url, /^api\/cierres\?t=\d+$/);
+    assert.deepEqual(res, {
+      data: [{ id: 1, turno: 'DIURNO' }],
+      migrationRequired: false,
     });
   });
 });
