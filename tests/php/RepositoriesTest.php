@@ -556,6 +556,102 @@ test('CierreRepository inserts and lists cierres when hasCierresTable=true', fun
     assertSame('Diurno', $list['data'][1]['turno']);
 });
 
+test('Repositories reject non-scalar (array/bool/object) values in inputs and filters with HttpException 400 INVALID_FIELD_TYPE', function (): void {
+    $pdo = repoTest_createEnhancedSqlitePdo();
+    $caps = repoTest_enhancedCapabilities();
+
+    $validBase = [
+        'estado' => 'INICIO',
+        'fecha' => '2026-12-08',
+        'hora' => '12:00',
+        'tipoFalla' => 'Afectación OLT',
+        'olt' => 'OLT1-N9-R1-ZONA3-MGTA',
+        'observacion' => 'Prueba de tipo escalar',
+    ];
+
+    // RegistroRepository::create rejects array/bool/object in string fields
+    foreach ([
+        ['tarjeta' => ['a']],
+        ['observacion' => true],
+        ['analista' => (object) ['name' => 'Andres']],
+        ['acciones' => ['paso 1']],
+        ['coordenadasNap' => ['10.0', '-63.0']],
+    ] as $badOverride) {
+        $payload = array_merge($validBase, $badOverride);
+        $ex = assertThrows(HttpException::class, static function () use ($pdo, $payload, $caps): void {
+            RegistroRepository::create($pdo, $payload, $caps, 'America/Caracas');
+        });
+        assertTrue($ex instanceof HttpException);
+        assertSame(400, $ex->getStatusCode());
+        assertSame('INVALID_FIELD_TYPE', $ex->getErrorCode());
+    }
+
+    // Legitimate integer scalar values like ticket: 12345 or tarjeta: 2 still persist as strings
+    $numericScalars = RegistroRepository::create($pdo, array_merge($validBase, [
+        'tarjeta' => 2,
+        'ticket' => 12345,
+    ]), $caps, 'America/Caracas');
+    assertSame('2', $numericScalars['data']['tarjeta']);
+    assertSame('12345', $numericScalars['data']['ticket']);
+
+    // RegistroRepository::list rejects array/bool/object in query filters
+    foreach ([
+        ['q' => ['test']],
+        ['estado' => ['INICIO']],
+        ['since_id' => ['1']],
+        ['limit' => true],
+    ] as $badFilter) {
+        $ex = assertThrows(HttpException::class, static function () use ($pdo, $badFilter, $caps): void {
+            RegistroRepository::list($pdo, $badFilter, $caps, 'America/Caracas');
+        });
+        assertTrue($ex instanceof HttpException);
+        assertSame(400, $ex->getStatusCode());
+        assertSame('INVALID_FIELD_TYPE', $ex->getErrorCode());
+    }
+
+    // CierreRepository::create rejects array/bool/object in string fields
+    foreach ([
+        [
+            'turno' => ['Diurno'],
+            'fecha' => '08/12/2026',
+            'hora' => '18:00:00',
+            'mensajeCompleto' => 'Reporte válido',
+        ],
+        [
+            'turno' => 'Diurno',
+            'fecha' => '08/12/2026',
+            'hora' => '18:00:00',
+            'analista' => ['Andrés'],
+            'mensajeCompleto' => 'Reporte válido',
+        ],
+        [
+            'turno' => 'Diurno',
+            'fecha' => '08/12/2026',
+            'hora' => '18:00:00',
+            'mensajeCompleto' => false,
+        ],
+    ] as $badCierre) {
+        $ex = assertThrows(HttpException::class, static function () use ($pdo, $badCierre, $caps): void {
+            CierreRepository::create($pdo, $badCierre, $caps);
+        });
+        assertTrue($ex instanceof HttpException);
+        assertSame(400, $ex->getStatusCode());
+        assertSame('INVALID_FIELD_TYPE', $ex->getErrorCode());
+    }
+
+    // CatalogRepository resolvers reject array/bool/object directly with INVALID_FIELD_TYPE
+    foreach ([
+        static fn () => CatalogRepository::resolveAnalistaId($pdo, null, ['Andres']),
+        static fn () => CatalogRepository::resolveTipoFallaId($pdo, null, true),
+        static fn () => CatalogRepository::resolveOrCreateEquipoId($pdo, null, (object) ['olt' => 'X']),
+    ] as $call) {
+        $ex = assertThrows(HttpException::class, $call);
+        assertTrue($ex instanceof HttpException);
+        assertSame(400, $ex->getStatusCode());
+        assertSame('INVALID_FIELD_TYPE', $ex->getErrorCode());
+    }
+});
+
 // Optional live MySQL integration check when TEST_MYSQL_DSN is configured
 $mysqlDsn = getenv('TEST_MYSQL_DSN');
 if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {

@@ -31,8 +31,8 @@ final class RegistroRepository
         $params = [];
 
         $rawSinceId = $filters['since_id'] ?? $filters['sinceId'] ?? null;
-        if ($rawSinceId !== null && trim((string) $rawSinceId) !== '') {
-            $sinceStr = trim((string) $rawSinceId);
+        $sinceStr = CatalogRepository::readScalarString($rawSinceId, 'since_id');
+        if ($sinceStr !== '') {
             if (preg_match('/^\d+$/', $sinceStr) !== 1) {
                 throw new HttpException(400, 'El parámetro since_id es inválido', 'INVALID_FILTER');
             }
@@ -43,13 +43,13 @@ final class RegistroRepository
             }
         }
 
-        $estado = strtoupper(trim((string) ($filters['estado'] ?? '')));
+        $estado = strtoupper(CatalogRepository::readScalarString($filters['estado'] ?? null, 'estado'));
         if ($estado !== '') {
             $whereClauses[] = 'r.estado = :estado';
             $params[':estado'] = $estado;
         }
 
-        $q = trim((string) ($filters['q'] ?? ''));
+        $q = CatalogRepository::readScalarString($filters['q'] ?? null, 'q');
         if ($q !== '') {
             $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q);
             $likeValue = '%' . $escaped . '%';
@@ -82,9 +82,8 @@ final class RegistroRepository
         }
         $sql .= ' ORDER BY r.id ASC';
 
-        $rawLimit = $filters['limit'] ?? null;
-        if ($rawLimit !== null && trim((string) $rawLimit) !== '') {
-            $limitStr = trim((string) $rawLimit);
+        $limitStr = CatalogRepository::readScalarString($filters['limit'] ?? null, 'limit');
+        if ($limitStr !== '') {
             if (preg_match('/^\d+$/', $limitStr) !== 1 || (int) $limitStr <= 0) {
                 throw new HttpException(400, 'El parámetro limit es inválido', 'INVALID_FILTER');
             }
@@ -560,17 +559,30 @@ final class RegistroRepository
         array $capabilities,
         string $timezone
     ): array {
-        $estado = strtoupper(trim((string) ($input['estado'] ?? '')));
-        $fechaRaw = trim((string) ($input['fecha'] ?? $input['fechaInicio'] ?? $input['fecha_inicio'] ?? ''));
-        $horaRaw = trim((string) ($input['hora'] ?? $input['horaInicio'] ?? $input['hora_inicio'] ?? ''));
+        $estado = strtoupper(CatalogRepository::readScalarString($input['estado'] ?? null, 'estado'));
+        $fechaRaw = CatalogRepository::readScalarString(
+            $input['fecha'] ?? $input['fechaInicio'] ?? $input['fecha_inicio'] ?? null,
+            'fecha'
+        );
+        $horaRaw = CatalogRepository::readScalarString(
+            $input['hora'] ?? $input['horaInicio'] ?? $input['hora_inicio'] ?? null,
+            'hora'
+        );
 
         $tipoFallaId = $input['tipoFallaId'] ?? $input['tipo_falla_id'] ?? null;
-        $tipoFallaDesc = trim((string) ($input['tipoFalla'] ?? $input['tipo_falla'] ?? ''));
+        $tipoFallaDesc = CatalogRepository::readScalarString(
+            $input['tipoFalla'] ?? $input['tipo_falla'] ?? null,
+            'tipoFalla'
+        );
 
         $equipoId = $input['equipoId'] ?? $input['equipo_id'] ?? null;
-        $equipoDesc = trim((string) ($input['olt'] ?? $input['equipo'] ?? $input['equipoDesc'] ?? ''));
+        $equipoDesc = CatalogRepository::readScalarString(
+            $input['olt'] ?? $input['equipo'] ?? $input['equipoDesc'] ?? null,
+            'olt'
+        );
 
-        $observacion = trim((string) ($input['observacion'] ?? ''));
+        $observacion = CatalogRepository::readScalarString($input['observacion'] ?? null, 'observacion');
+        $analistaNombreRaw = CatalogRepository::readScalarString($input['analista'] ?? null, 'analista');
 
         $missing = [];
         if ($estado === '') {
@@ -610,19 +622,28 @@ final class RegistroRepository
         $fechaInicio = self::validateIsoDate($fechaRaw, 'Fecha de inicio inválida (formato esperado YYYY-MM-DD)');
         $horaInicio = self::validateSqlTime($horaRaw, 'Hora de inicio inválida (formato esperado HH:MM)');
 
-        $fechaAccionRaw = trim((string) ($input['fechaAccion'] ?? $input['fecha_accion'] ?? ''));
+        $fechaAccionRaw = CatalogRepository::readScalarString(
+            $input['fechaAccion'] ?? $input['fecha_accion'] ?? null,
+            'fechaAccion'
+        );
         $fechaAccion = $fechaAccionRaw !== ''
             ? self::validateIsoDate($fechaAccionRaw, 'Fecha de acción inválida (formato esperado YYYY-MM-DD)')
             : null;
 
-        $horaAccionRaw = trim((string) ($input['horaAccion'] ?? $input['hora_accion'] ?? ''));
+        $horaAccionRaw = CatalogRepository::readScalarString(
+            $input['horaAccion'] ?? $input['hora_accion'] ?? null,
+            'horaAccion'
+        );
         $horaAccion = $horaAccionRaw !== ''
             ? self::validateSqlTime($horaAccionRaw, 'Hora de acción inválida (formato esperado HH:MM)')
             : null;
 
         $usuarios = self::parseOptionalNonNegativeInt($input['usuarios'] ?? null);
 
-        $coordenadasRaw = trim((string) ($input['coordenadasNap'] ?? $input['coordenadas_nap'] ?? $input['coordenadas'] ?? ''));
+        $coordenadasRaw = CatalogRepository::readScalarString(
+            $input['coordenadasNap'] ?? $input['coordenadas_nap'] ?? $input['coordenadas'] ?? null,
+            'coordenadasNap'
+        );
         $coordenadas = $coordenadasRaw !== '' ? $coordenadasRaw : null;
         $coordMax = array_key_exists('coordenadasMaxLength', $capabilities)
             ? $capabilities['coordenadasMaxLength']
@@ -665,13 +686,16 @@ final class RegistroRepository
 
         $clientUid = self::normalizeOptionalText($input['clientUid'] ?? $input['client_uid'] ?? null, 64, 'clientUid');
 
-        $accionesRaw = trim((string) ($input['acciones'] ?? ''));
+        $accionesRaw = CatalogRepository::readScalarString($input['acciones'] ?? null, 'acciones');
         $acciones = $accionesRaw !== '' ? $accionesRaw : null;
         if (empty($capabilities['hasAcciones']) && $acciones !== null) {
             $observacion .= "\n\nAcciones implementadas: " . $acciones;
         }
 
-        $rawId = trim((string) ($input['id'] ?? $input['idEvento'] ?? $input['id_evento'] ?? ''));
+        $rawId = CatalogRepository::readScalarString(
+            $input['id'] ?? $input['idEvento'] ?? $input['id_evento'] ?? null,
+            'id'
+        );
         $requestedCorr = null;
         if ($rawId !== '') {
             $parsedCorr = RecordMapper::extractCorrelativo($rawId);
@@ -692,7 +716,7 @@ final class RegistroRepository
             'estado' => $estado,
             'requestedCorr' => $requestedCorr,
             'analistaId' => $input['analistaId'] ?? $input['analista_id'] ?? null,
-            'analistaNombre' => isset($input['analista']) ? (string) $input['analista'] : null,
+            'analistaNombre' => $analistaNombreRaw !== '' ? $analistaNombreRaw : null,
             'fechaInicio' => $fechaInicio,
             'horaInicio' => $horaInicio,
             'fechaAccion' => $fechaAccion,
@@ -795,10 +819,7 @@ final class RegistroRepository
 
     private static function normalizeOptionalText(mixed $value, ?int $maxLength, string $label): ?string
     {
-        if ($value === null) {
-            return null;
-        }
-        $trimmed = trim((string) $value);
+        $trimmed = CatalogRepository::readScalarString($value, $label);
         if ($trimmed === '') {
             return null;
         }

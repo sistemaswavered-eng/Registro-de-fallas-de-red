@@ -55,6 +55,26 @@ final class CatalogRepository
     }
 
     /**
+     * Validates and trims an untrusted scalar string input, rejecting arrays, objects, and booleans.
+     */
+    public static function readScalarString(mixed $value, string $fieldLabel = 'campo'): string
+    {
+        if ($value === null) {
+            return '';
+        }
+        if (is_bool($value) || !is_scalar($value)) {
+            throw new HttpException(
+                400,
+                "El campo {$fieldLabel} debe ser un texto válido",
+                'INVALID_FIELD_TYPE',
+                ['field' => $fieldLabel]
+            );
+        }
+
+        return trim((string) $value);
+    }
+
+    /**
      * Counts UTF-8 characters safely without requiring ext-mbstring.
      */
     public static function utf8Length(string $value): int
@@ -104,7 +124,7 @@ final class CatalogRepository
         ];
     }
 
-    public static function resolveAnalistaId(PDO $pdo, mixed $id, ?string $nombre): ?int
+    public static function resolveAnalistaId(PDO $pdo, mixed $id, mixed $nombre): ?int
     {
         $parsedId = self::parseOptionalPositiveId($id, 'ID de analista inválido', 'INVALID_ANALISTA');
         if ($parsedId !== null) {
@@ -114,7 +134,7 @@ final class CatalogRepository
             return $parsedId;
         }
 
-        $trimmed = trim((string) ($nombre ?? ''));
+        $trimmed = self::readScalarString($nombre, 'analista');
         if ($trimmed === '' || self::isUnassignedAnalyst($trimmed)) {
             return null;
         }
@@ -126,7 +146,7 @@ final class CatalogRepository
         return self::matchCatalogRow($rows, 'nombre', $trimmed);
     }
 
-    public static function resolveTipoFallaId(PDO $pdo, mixed $id, ?string $descripcion): ?int
+    public static function resolveTipoFallaId(PDO $pdo, mixed $id, mixed $descripcion): ?int
     {
         $parsedId = self::parseOptionalPositiveId($id, 'ID de tipo de falla inválido', 'INVALID_TIPO_FALLA');
         if ($parsedId !== null) {
@@ -136,7 +156,7 @@ final class CatalogRepository
             return $parsedId;
         }
 
-        $trimmed = trim((string) ($descripcion ?? ''));
+        $trimmed = self::readScalarString($descripcion, 'tipoFalla');
         if ($trimmed === '') {
             return null;
         }
@@ -156,7 +176,7 @@ final class CatalogRepository
     public static function resolveOrCreateEquipoId(
         PDO $pdo,
         mixed $id,
-        ?string $descripcion,
+        mixed $descripcion,
         ?int $maxLength = 150
     ): ?int {
         $parsedId = self::parseOptionalPositiveId($id, 'ID de equipo HUB/OLT inválido', 'INVALID_EQUIPO');
@@ -167,7 +187,7 @@ final class CatalogRepository
             return $parsedId;
         }
 
-        $trimmed = trim((string) ($descripcion ?? ''));
+        $trimmed = self::readScalarString($descripcion, 'olt');
         if ($trimmed === '') {
             return null;
         }
@@ -228,7 +248,7 @@ final class CatalogRepository
         if ($id === null) {
             return null;
         }
-        if (is_bool($id) || is_array($id) || is_object($id)) {
+        if (is_bool($id) || !is_scalar($id)) {
             throw new HttpException(400, $errorMessage, $errorCode);
         }
         if (is_int($id)) {

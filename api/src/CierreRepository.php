@@ -72,21 +72,18 @@ final class CierreRepository
             );
         }
 
-        $turno = trim((string) ($input['turno'] ?? ''));
-        $fecha = trim((string) ($input['fecha'] ?? ''));
-        $hora = trim((string) ($input['hora'] ?? ''));
-        $analistaNombre = trim((string) (
-            $input['analista']
-            ?? $input['analistaNombre']
-            ?? $input['analista_nombre']
-            ?? ''
-        ));
+        $turno = CatalogRepository::readScalarString($input['turno'] ?? null, 'turno');
+        $fecha = CatalogRepository::readScalarString($input['fecha'] ?? null, 'fecha');
+        $hora = CatalogRepository::readScalarString($input['hora'] ?? null, 'hora');
+        $analistaNombre = CatalogRepository::readScalarString(
+            $input['analista'] ?? $input['analistaNombre'] ?? $input['analista_nombre'] ?? null,
+            'analista'
+        );
         $analistaIdInput = $input['analistaId'] ?? $input['analista_id'] ?? null;
-        $mensajeCompleto = trim((string) (
-            $input['mensajeCompleto']
-            ?? $input['mensaje_completo']
-            ?? ''
-        ));
+        $mensajeCompleto = CatalogRepository::readScalarString(
+            $input['mensajeCompleto'] ?? $input['mensaje_completo'] ?? null,
+            'mensajeCompleto'
+        );
 
         $missing = [];
         if ($turno === '') {
