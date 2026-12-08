@@ -1,0 +1,425 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * HTTP REST router, CORS origin resolver, URL path normalizer, and JSON body parser.
+ */
+final class Router
+{
+    /** @var array<string, array<int, string>> */
+    private const STATIC_ROUTES = [
+        '/health' => ['GET'],
+        '/catalogs' => ['GET'],
+        '/stats' => ['GET'],
+        '/next-id' => ['GET'],
+        '/registros' => ['GET', 'POST'],
+        '/cierres' => ['GET', 'POST'],
+    ];
+
+    /**
+     * Resolves the allowed Access-Control-Allow-Origin value or null if blocked.
+     *
+     * @param array<int, mixed> $allowedOrigins
+     */
+    public static function resolveCorsOrigin(?string $requestOrigin, array $allowedOrigins): ?string
+    {
+        if ($requestOrigin !== null && preg_match('/[\r\n]/', $requestOrigin) === 1) {
+            return null;
+        }
+
+        $normalizedAllowed = [];
+        foreach ($allowedOrigins as $entry) {
+            if (!is_scalar($entry) || is_bool($entry)) {
+                continue;
+            }
+            $trimmed = trim((string) $entry);
+            if ($trimmed !== '') {
+                $normalizedAllowed[] = $trimmed;
+            }
+        }
+
+        if ($normalizedAllowed === []) {
+            return null;
+        }
+
+        if (in_array('*', $normalizedAllowed, true)) {
+            return '*';
+        }
+
+        if ($requestOrigin === null) {
+            return null;
+        }
+
+        $origin = trim($requestOrigin);
+        if ($origin === '') {
+            return null;
+        }
+
+        $normalizedOrigin = rtrim($origin, '/');
+        foreach ($normalizedAllowed as $allowed) {
+            $normalizedEntry = rtrim($allowed, '/');
+            if ($normalizedOrigin === $normalizedEntry || strcasecmp($normalizedOrigin, $normalizedEntry) === 0) {
+                return $origin;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Normalizes an HTTP request URI relative to the executing script path (root or XAMPP subfolder).
+     */
+    public static function normalizePath(string $requestUri, string $scriptName): string
+    {
+        $path = $requestUri;
+        $queryPos = strpos($path, '?');
+        if ($queryPos !== false) {
+            $path = substr($path, 0, $queryPos);
+        }
+        $fragmentPos = strpos($path, '#');
+        if ($fragmentPos !== false) {
+            $path = substr($path, 0, $fragmentPos);
+        }
+
+        if (preg_match('#^https?://[^/]+(/.*)?$#i', $path, $urlMatch) === 1) {
+            $path = $urlMatch[1] ?? '/';
+        }
+
+        $path = rawurldecode($path);
+        $path = self::normalizeSlashes($path);
+
+        $normalizedScript = self::normalizeSlashes($scriptName);
+        $lastSlash = strrpos($normalizedScript, '/');
+        $scriptDir = ($lastSlash !== false && $lastSlash > 0)
+            ? substr($normalizedScript, 0, $lastSlash)
+            : '';
+
+        $prefixStripped = false;
+
+        if ($normalizedScript !== '/' && str_ends_with(strtolower($normalizedScript), '.php')) {
+            $stripped = self::stripRoutePrefix($path, $normalizedScript);
+            if ($stripped !== null) {
+                $path = $stripped;
+                $prefixStripped = true;
+            } elseif ($scriptDir !== '') {
+                $strippedDir = self::stripRoutePrefix($path, $scriptDir);
+                if ($strippedDir !== null) {
+                    $path = $strippedDir;
+                    $prefixStripped = true;
+                }
+            }
+        } elseif ($normalizedScript !== '/') {
+            $stripped = self::stripRoutePrefix($path, $normalizedScript);
+            if ($stripped !== null) {
+                $path = $stripped;
+                $prefixStripped = true;
+            }
+        }
+
+        // Fallback when front controller runs behind a rewrite/router without matching SCRIPT_NAME.
+        if (!$prefixStripped) {
+            $strippedApi = self::stripRoutePrefix($path, '/api');
+            if ($strippedApi !== null) {
+                $path = $strippedApi;
+            }
+        }
+
+        return self::trimTrailingSlash($path);
+    }
+
+    /**
+     * Parses and validates a raw JSON request body as a JSON object (associative array).
+     *
+     * @return array<string, mixed>
+     */
+    public static function parseJsonBody(string $rawBody): array
+    {
+        if (trim($rawBody) === '') {
+            throw new HttpException(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+        }
+
+        try {
+            // Decode first as stdClass/scalar/array so "{}" is accepted while "[]" is rejected.
+            $objectCheck = json_decode($rawBody, false, 512, JSON_THROW_ON_ERROR);
+            if (!is_object($objectCheck)) {
+                throw new HttpException(400, 'El cuerpo JSON debe ser un objeto válido', 'INVALID_JSON');
+            }
+            $decoded = json_decode($rawBody, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new HttpException(400, 'JSON inválido en el cuerpo de la solicitud', 'INVALID_JSON');
+        }
+
+        if (!is_array($decoded)) {
+            throw new HttpException(400, 'El cuerpo JSON debe ser un objeto válido', 'INVALID_JSON');
+        }
+
+        return $decoded;
+    }
+
+    /**
+     * Maps an HttpException to a structured REST response array.
+     *
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    public static function fromHttpException(HttpException $e): array
+    {
+        return self::errorResponse(
+            $e->getStatusCode(),
+            $e->getMessage(),
+            $e->getErrorCode(),
+            $e->getDetails()
+        );
+    }
+
+    /**
+     * Dispatches a normalized REST API request against repositories and returns status + JSON body.
+     *
+     * @param array<string, mixed> $query
+     * @param ?array<string, mixed> $body
+     * @param array<string, mixed> $config
+     * @param ?array<string, mixed> $capabilities
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    public static function dispatch(
+        string $method,
+        string $path,
+        array $query,
+        ?array $body,
+        PDO $pdo,
+        array $config,
+        ?array $capabilities = null
+    ): array {
+        $httpMethod = strtoupper(trim($method));
+        $routePath = self::trimTrailingSlash(self::normalizeSlashes($path));
+
+        $corrParam = null;
+        $allowedMethods = self::STATIC_ROUTES[$routePath] ?? null;
+
+        if ($allowedMethods === null && preg_match('#^/registros/([^/]+)$#', $routePath, $matches) === 1) {
+            $allowedMethods = ['GET'];
+            $corrParam = $matches[1];
+        }
+
+        if ($allowedMethods === null) {
+            return self::errorResponse(404, 'Ruta no encontrada', 'NOT_FOUND');
+        }
+
+        if ($httpMethod === 'OPTIONS') {
+            return ['status' => 204, 'body' => []];
+        }
+
+        if (!in_array($httpMethod, $allowedMethods, true)) {
+            return self::errorResponse(405, 'Método no permitido', 'METHOD_NOT_ALLOWED');
+        }
+
+        $timezone = isset($config['timezone']) && is_string($config['timezone']) && trim($config['timezone']) !== ''
+            ? trim($config['timezone'])
+            : 'America/Caracas';
+
+        $resolvedCapabilities = $capabilities;
+        $getCapabilities = static function () use (&$resolvedCapabilities, $pdo): array {
+            if ($resolvedCapabilities === null) {
+                $resolvedCapabilities = SchemaInspector::inspect($pdo);
+            }
+            return $resolvedCapabilities;
+        };
+
+        try {
+            if ($routePath === '/health') {
+                $pingStmt = $pdo->prepare('SELECT 1');
+                $pingStmt->execute();
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'database' => 'connected',
+                        'capabilities' => $getCapabilities(),
+                    ],
+                ];
+            }
+
+            if ($routePath === '/catalogs') {
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => CatalogRepository::getAll($pdo),
+                    ],
+                ];
+            }
+
+            if ($routePath === '/stats') {
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => RegistroRepository::getStats($pdo),
+                    ],
+                ];
+            }
+
+            if ($routePath === '/next-id') {
+                $next = RegistroRepository::allocateNextCorrelativo($pdo, $getCapabilities());
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'corr' => $next['corr'],
+                        'id' => $next['id'],
+                    ],
+                ];
+            }
+
+            if ($corrParam !== null) {
+                $rows = RegistroRepository::findByCorrelativo($pdo, $corrParam, $getCapabilities(), $timezone);
+                if ($rows === []) {
+                    return self::errorResponse(404, 'Evento no encontrado', 'NOT_FOUND');
+                }
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $rows,
+                    ],
+                ];
+            }
+
+            if ($routePath === '/registros') {
+                if ($httpMethod === 'GET') {
+                    $result = RegistroRepository::list($pdo, $query, $getCapabilities(), $timezone);
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'data' => $result['data'],
+                            'maxId' => $result['maxId'],
+                            'totalCount' => $result['totalCount'],
+                        ],
+                    ];
+                }
+
+                if ($body === null) {
+                    return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                }
+
+                $created = RegistroRepository::create($pdo, $body, $getCapabilities(), $timezone);
+                return [
+                    'status' => !empty($created['deduplicated']) ? 200 : 201,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $created['data'],
+                        'id' => $created['id'],
+                        'corr' => $created['corr'],
+                        'reassigned' => $created['reassigned'],
+                        'deduplicated' => $created['deduplicated'],
+                    ],
+                ];
+            }
+
+            if ($routePath === '/cierres') {
+                if ($httpMethod === 'GET') {
+                    $limit = self::parseOptionalPositiveLimit($query['limit'] ?? null, 30);
+                    $result = CierreRepository::list($pdo, $getCapabilities(), $limit);
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'data' => $result['data'],
+                            'migrationRequired' => $result['migrationRequired'],
+                        ],
+                    ];
+                }
+
+                if ($body === null) {
+                    return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                }
+
+                $created = CierreRepository::create($pdo, $body, $getCapabilities());
+                return [
+                    'status' => 201,
+                    'body' => [
+                        'ok' => true,
+                        'id' => $created['id'],
+                        'persisted' => $created['persisted'],
+                        'data' => $created['data'],
+                    ],
+                ];
+            }
+
+            return self::errorResponse(404, 'Ruta no encontrada', 'NOT_FOUND');
+        } catch (HttpException $e) {
+            return self::fromHttpException($e);
+        }
+    }
+
+    private static function parseOptionalPositiveLimit(mixed $rawLimit, int $default): int
+    {
+        $limitStr = CatalogRepository::readScalarString($rawLimit, 'limit');
+        if ($limitStr === '') {
+            return $default;
+        }
+        if (preg_match('/^\d+$/', $limitStr) !== 1 || (int) $limitStr <= 0) {
+            throw new HttpException(400, 'El parámetro limit es inválido', 'INVALID_FILTER');
+        }
+        return (int) $limitStr;
+    }
+
+    /**
+     * @param array<string, mixed> $details
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    private static function errorResponse(
+        int $status,
+        string $message,
+        ?string $code = null,
+        array $details = []
+    ): array {
+        $body = [
+            'ok' => false,
+            'error' => $message,
+        ];
+        if ($code !== null && $code !== '') {
+            $body['code'] = $code;
+        }
+        if ($details !== []) {
+            $body['details'] = $details;
+        }
+
+        return [
+            'status' => $status,
+            'body' => $body,
+        ];
+    }
+
+    private static function normalizeSlashes(string $path): string
+    {
+        $slashed = str_replace('\\', '/', trim($path));
+        $collapsed = preg_replace('#/+#', '/', $slashed);
+        $clean = $collapsed !== null ? $collapsed : $slashed;
+        return '/' . ltrim($clean, '/');
+    }
+
+    private static function stripRoutePrefix(string $path, string $prefix): ?string
+    {
+        if ($prefix === '' || $prefix === '/') {
+            return null;
+        }
+        if ($path === $prefix) {
+            return '/';
+        }
+        if (str_starts_with($path, $prefix . '/')) {
+            $rest = substr($path, strlen($prefix));
+            return $rest === '' ? '/' : $rest;
+        }
+        return null;
+    }
+
+    private static function trimTrailingSlash(string $path): string
+    {
+        if ($path === '' || $path === '/') {
+            return '/';
+        }
+        $trimmed = rtrim($path, '/');
+        return $trimmed === '' ? '/' : $trimmed;
+    }
+}
