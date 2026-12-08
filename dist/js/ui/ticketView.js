@@ -12,7 +12,6 @@ let ticketLimit = TICKET_PAGE_STEP;
 function getFriendlyStatusLabel(estado) {
   if (estado === 'INICIO') return 'Iniciado';
   if (estado === 'ACTUALIZACION') return 'Actualizado';
-  if (estado === 'MONITOREO') return 'Monitoreo';
   if (estado === 'FINALIZACION') return 'Finalizado';
   return estado || '—';
 }
@@ -23,7 +22,6 @@ function updateTicketCounts(stats) {
     ACTIVOS: stats.active,
     INICIO: stats.inicio,
     ACTUALIZACION: stats.actualizacion,
-    MONITOREO: stats.monitoreo,
     FINALIZACION: stats.finalizacion,
   };
   document.querySelectorAll('#tChips [data-tcount]').forEach((el) => {

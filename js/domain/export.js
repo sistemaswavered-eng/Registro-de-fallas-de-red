@@ -7,7 +7,6 @@ export const EXPORT_COLUMNS = [
   { key: 'horaAccion', label: 'Hora Acción' },
   { key: 'tipoFalla', label: 'Tipo de Falla' },
   { key: 'olt', label: 'Equipo / HUB / OLT' },
-  { key: 'origen', label: 'Origen' },
   { key: 'tarjeta', label: 'Tarjeta' },
   { key: 'pon', label: 'PON' },
   { key: 'cajaNap', label: 'Caja NAP' },

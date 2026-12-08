@@ -15,14 +15,13 @@ import { renderIcon } from './icons.js';
 function getFriendlyStatusLabel(estado) {
   if (estado === 'INICIO') return 'Iniciado';
   if (estado === 'ACTUALIZACION') return 'Actualizado';
-  if (estado === 'MONITOREO') return 'Monitoreo';
   if (estado === 'FINALIZACION') return 'Finalizado';
   return estado || '—';
 }
 
 function getRowIcon(estado) {
   if (estado === 'FINALIZACION') return 'check-circle';
-  if (estado === 'ACTUALIZACION' || estado === 'MONITOREO') return 'activity';
+  if (estado === 'ACTUALIZACION') return 'activity';
   return 'alert-triangle';
 }
 
@@ -89,7 +88,6 @@ function updateTabCounts(stats) {
     '': stats.total,
     INICIO: stats.inicio,
     ACTUALIZACION: stats.actualizacion,
-    MONITOREO: stats.monitoreo,
     FINALIZACION: stats.finalizacion,
   };
   document.querySelectorAll('#chips [data-count-for]').forEach((el) => {

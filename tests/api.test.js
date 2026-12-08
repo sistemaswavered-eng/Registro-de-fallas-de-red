@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { requestNextEventId, resolveNewEventId } from '../js/services/api.js';
+import { requestNextEventId, resolveNewEventId, sendEventPayload } from '../js/services/api.js';
 
 describe('api atomic ID reservation', () => {
   it('requests next_id appending query separator properly and parses valid JSON response', async () => {
@@ -94,5 +94,89 @@ describe('api atomic ID reservation', () => {
         })),
     });
     assert.deepEqual(fromLegacyArray, { corr: '0000276', id: 'EV-I-0000276', atomic: false });
+  });
+
+  it('fetches fresh feed when atomic endpoint fails and local rows are stale or empty', async () => {
+    const result = await resolveNewEventId({
+      feedUrl: 'https://feed.example/exec',
+      rows: [],
+      requestIdFn: async () => {
+        throw new Error('Legacy endpoint');
+      },
+      fetchFeedFn: async () => [
+        { id: 'EV-I-0000279' },
+        { id: 'EV-F-0000279' },
+      ],
+    });
+    assert.deepEqual(result, { corr: '0000280', id: 'EV-I-0000280', atomic: false });
+  });
+
+  it('rejects ID allocation when offline with empty local rows and fetchFeedFn fails', async () => {
+    await assert.rejects(
+      () =>
+        resolveNewEventId({
+          feedUrl: 'https://feed.example/exec',
+          rows: [],
+          requestIdFn: async () => {
+            throw new Error('Offline');
+          },
+          fetchFeedFn: async () => {
+            throw new Error('Offline');
+          },
+        }),
+      /Sin conexión para generar un ID seguro/
+    );
+  });
+
+  it('prefers CORS POST response with server-assigned ID and falls back to no-cors on fetch throw', async () => {
+    const calls = [];
+    const corsSuccessFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, id: 'EV-I-0000281', corr: '0000281', reassigned: true, deduplicated: false }),
+      };
+    };
+
+    const confirmedRes = await sendEventPayload(
+      'https://feed.example/exec',
+      { id: 'EV-I-0000280', estado: 'INICIO' },
+      corsSuccessFetch
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].opts.mode, undefined);
+    assert.deepEqual(confirmedRes, {
+      confirmed: true,
+      ok: true,
+      id: 'EV-I-0000281',
+      corr: '0000281',
+      reassigned: true,
+      deduplicated: false,
+    });
+
+    const fallbackCalls = [];
+    const corsBlockedFetch = async (url, opts) => {
+      fallbackCalls.push(opts.mode || 'cors');
+      if (!opts.mode) {
+        throw new TypeError('CORS blocked');
+      }
+      return { ok: false, status: 0 };
+    };
+
+    const fallbackRes = await sendEventPayload(
+      'https://feed.example/exec',
+      { id: 'EV-I-0000280', estado: 'INICIO' },
+      corsBlockedFetch
+    );
+    assert.deepEqual(fallbackCalls, ['cors', 'no-cors']);
+    assert.deepEqual(fallbackRes, {
+      confirmed: false,
+      ok: false,
+      id: 'EV-I-0000280',
+      corr: '',
+      reassigned: false,
+      deduplicated: false,
+    });
   });
 });

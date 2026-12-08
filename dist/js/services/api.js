@@ -47,14 +47,15 @@ export async function requestNextEventId(
 }
 
 /**
- * Resolves a new INICIO event ID using the atomic endpoint (atomicUrl || feedUrl)
- * with a safe local fallback when offline or against legacy endpoints.
+ * Resolves a new INICIO event ID using the atomic endpoint (atomicUrl || feedUrl),
+ * falling back to a fresh feed lookup before using cached rows.
  */
 export async function resolveNewEventId({
   atomicUrl = '',
   feedUrl = '',
   rows = [],
   requestIdFn = requestNextEventId,
+  fetchFeedFn = null,
 } = {}) {
   const endpoint = (atomicUrl || feedUrl || '').trim();
   if (endpoint) {
@@ -68,10 +69,28 @@ export async function resolveNewEventId({
         };
       }
     } catch {
-      // Fallback to local correlativo when offline or legacy endpoint returns full feed
+      // Fallback to fresh feed or local correlativo when offline or legacy endpoint returns full feed
     }
   }
-  const fallbackCorr = getNextCorrelativo(rows);
+
+  let effectiveRows = Array.isArray(rows) ? rows : [];
+  let freshFeedFailed = false;
+  if (typeof fetchFeedFn === 'function' && (feedUrl || '').trim()) {
+    try {
+      const freshRows = await fetchFeedFn(feedUrl.trim());
+      if (Array.isArray(freshRows)) {
+        effectiveRows = [...effectiveRows, ...freshRows];
+      }
+    } catch {
+      freshFeedFailed = true;
+    }
+  }
+
+  if (freshFeedFailed && effectiveRows.length === 0) {
+    throw new Error('Sin conexión para generar un ID seguro');
+  }
+
+  const fallbackCorr = getNextCorrelativo(effectiveRows);
   return {
     corr: fallbackCorr,
     id: `EV-I-${fallbackCorr}`,
@@ -81,15 +100,62 @@ export async function resolveNewEventId({
 
 /**
  * Posts an event or report payload to the Google Apps Script endpoint.
+ * Attempts a CORS POST first to read server-reassigned IDs, falling back to no-cors if blocked.
  */
-export async function sendEventPayload(feedUrl, payload) {
+export async function sendEventPayload(
+  feedUrl,
+  payload,
+  fetchImpl = globalThis.fetch
+) {
+  const body = new URLSearchParams(payload);
   try {
-    await fetch(feedUrl, {
+    const response = await fetchImpl(feedUrl, {
       method: 'POST',
-      mode: 'no-cors',
-      body: new URLSearchParams(payload),
+      body,
     });
+    if (response && response.ok) {
+      try {
+        const data = await response.json();
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          return {
+            confirmed: true,
+            ok: data.ok !== false,
+            id: data.id || payload.id || '',
+            corr: data.corr || '',
+            reassigned: Boolean(data.reassigned),
+            deduplicated: Boolean(data.deduplicated),
+          };
+        }
+      } catch {
+        // Non-JSON 2xx response
+      }
+      return {
+        confirmed: true,
+        ok: true,
+        id: payload.id || '',
+        corr: '',
+        reassigned: false,
+        deduplicated: false,
+      };
+    }
   } catch {
-    // Network errors during no-cors POST are tolerated; local state remains intact
+    try {
+      await fetchImpl(feedUrl, {
+        method: 'POST',
+        mode: 'no-cors',
+        body,
+      });
+    } catch {
+      // Network errors during no-cors POST are tolerated; local state remains intact
+    }
   }
+
+  return {
+    confirmed: false,
+    ok: false,
+    id: payload.id || '',
+    corr: '',
+    reassigned: false,
+    deduplicated: false,
+  };
 }

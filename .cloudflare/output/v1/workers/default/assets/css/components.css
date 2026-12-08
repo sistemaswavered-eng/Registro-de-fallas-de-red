@@ -421,8 +421,7 @@
   background: var(--status-inicio-bg);
 }
 
-.report-icon-box.actualizacion,
-.report-icon-box.monitoreo {
+.report-icon-box.actualizacion {
   color: var(--text-accent);
   background: var(--status-actualizacion-bg);
 }
@@ -499,10 +498,6 @@
 
 .status-pill.actualizacion .status-dot {
   background: var(--status-actualizacion);
-}
-
-.status-pill.monitoreo .status-dot {
-  background: var(--status-monitoreo);
 }
 
 .status-pill.finalizacion .status-dot {
@@ -1087,10 +1082,6 @@ summary {
 
 .ev-status.actualizacion {
   color: var(--status-actualizacion);
-}
-
-.ev-status.monitoreo {
-  color: var(--status-monitoreo);
 }
 
 .ev-status.finalizacion {

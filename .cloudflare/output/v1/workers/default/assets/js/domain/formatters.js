@@ -46,7 +46,7 @@ function getStatusEmoji(estado) {
   if (estado === 'INICIO') return '🟡';
   if (estado === 'ACTUALIZACION') return '🔵';
   if (estado === 'FINALIZACION') return '🟢';
-  return '🟣';
+  return '🔵';
 }
 
 /**

@@ -18,6 +18,12 @@ import {
   getCierreCandidateEvents,
   normalizeTimeString,
   validateRequiredEventFields,
+  extractCorrelativo,
+  formatEventId,
+  validateExistingEventReference,
+  reconcileSyncedRows,
+  buildActionDate,
+  isActionBeforeStart,
 } from '../js/domain/records.js';
 
 describe('records domain logic', () => {
@@ -28,7 +34,7 @@ describe('records domain logic', () => {
     );
   });
 
-  it('normalizes raw records with defaults and preserves origen', () => {
+  it('normalizes raw records with defaults and omits origen', () => {
     const normalized = normalizeRecord({
       id: 'EV-I-0000001',
       estado: 'INICIO',
@@ -38,7 +44,7 @@ describe('records domain logic', () => {
 
     assert.equal(normalized.id, 'EV-I-0000001');
     assert.equal(normalized.estado, 'INICIO');
-    assert.equal(normalized.origen, 'Corte eléctrico Corpoelec');
+    assert.equal(Object.hasOwn(normalized, 'origen'), false);
     assert.equal(normalized.tipoRegistro, 'INICIO');
     assert.equal(normalized.usuarios, 0);
     assert.equal(normalized.observacion, '');
@@ -132,7 +138,6 @@ describe('records domain logic', () => {
   it('maps status to CSS class', () => {
     assert.equal(getStatusClass('INICIO'), 'inicio');
     assert.equal(getStatusClass('ACTUALIZACION'), 'actualizacion');
-    assert.equal(getStatusClass('MONITOREO'), 'monitoreo');
     assert.equal(getStatusClass('FINALIZACION'), 'finalizacion');
   });
 
@@ -164,18 +169,16 @@ describe('records domain logic', () => {
     const consolidated = [
       { estado: 'INICIO', fechaFinal: '' },
       { estado: 'ACTUALIZACION', fechaFinal: '' },
-      { estado: 'MONITOREO', fechaFinal: '' },
       { estado: 'FINALIZACION', fechaFinal: '2026-12-07' },
       { estado: 'FINALIZACION', fechaFinal: '2026-12-06' },
     ];
     const stats = computeEventStats(consolidated, now);
     assert.deepEqual(stats, {
-      total: 5,
-      active: 3,
+      total: 4,
+      active: 2,
       inicio: 1,
       actualizacion: 1,
-      monitoreo: 1,
-      seguimiento: 2,
+      seguimiento: 1,
       finalizacion: 2,
       finalizadosHoy: 1,
     });
@@ -494,6 +497,154 @@ describe('records domain logic', () => {
     assert.equal(
       allMissing.message,
       'Completa los campos obligatorios: Estado del evento, Fecha de inicio, Hora de inicio, Tipo de falla, HUB / OLT, Observación'
+    );
+  });
+
+  it('extracts and zero-pads positive correlativo numbers and rejects invalid IDs', () => {
+    assert.equal(extractCorrelativo('EV-I-0000277'), '0000277');
+    assert.equal(extractCorrelativo('ev-a-277'), '0000277');
+    assert.equal(extractCorrelativo('0000277'), '0000277');
+    assert.equal(extractCorrelativo('277'), '0000277');
+    assert.equal(extractCorrelativo(''), '');
+    assert.equal(extractCorrelativo('0'), '');
+    assert.equal(extractCorrelativo('-5'), '');
+    assert.equal(extractCorrelativo('EV-I-0000000'), '');
+    assert.equal(extractCorrelativo('EV-I-abc'), '');
+    assert.equal(extractCorrelativo('INVALID'), '');
+  });
+
+  it('formats event IDs with the prefix matching estado', () => {
+    assert.equal(formatEventId('INICIO', '277'), 'EV-I-0000277');
+    assert.equal(formatEventId('ACTUALIZACION', '0000277'), 'EV-A-0000277');
+    assert.equal(formatEventId('FINALIZACION', '277'), 'EV-F-0000277');
+    assert.equal(formatEventId('FINALIZACION', 'invalid'), '');
+  });
+
+  it('validates existing event references against consolidated events', () => {
+    const consolidated = [
+      { id: 'EV-I-0000275', corr: '0000275', olt: 'Nodo Pinamar', tipoFalla: 'Falla de energía en sectorial (RF)' },
+    ];
+
+    assert.deepEqual(
+      validateExistingEventReference({ estado: 'INICIO', rawId: '', consolidated }),
+      { valid: true, mode: 'new', corr: '', base: null, message: '' }
+    );
+    assert.deepEqual(
+      validateExistingEventReference({ estado: 'FINALIZACION', rawId: '   ', consolidated }),
+      { valid: true, mode: 'new', corr: '', base: null, message: '' }
+    );
+
+    const invalidFmt = validateExistingEventReference({
+      estado: 'ACTUALIZACION',
+      rawId: 'EV-I-abc',
+      consolidated,
+    });
+    assert.equal(invalidFmt.valid, false);
+    assert.equal(invalidFmt.mode, 'invalid');
+
+    const notFound = validateExistingEventReference({
+      estado: 'FINALIZACION',
+      rawId: 'EV-I-0000999',
+      consolidated,
+    });
+    assert.equal(notFound.valid, false);
+    assert.equal(notFound.mode, 'not_found');
+    assert.equal(notFound.corr, '0000999');
+
+    const found = validateExistingEventReference({
+      estado: 'ACTUALIZACION',
+      rawId: 'ev-i-275',
+      consolidated,
+    });
+    assert.equal(found.valid, true);
+    assert.equal(found.mode, 'existing');
+    assert.equal(found.corr, '0000275');
+    assert.equal(found.base.olt, 'Nodo Pinamar');
+  });
+
+  it('reconciles synced rows dropping reassigned phantoms and expired pending rows', () => {
+    const nowMs = Date.parse('2026-12-08T12:00:00.000Z');
+    const phantomTs = '2026-12-08T11:59:30.000Z';
+    const freshPendingTs = '2026-12-08T11:59:40.000Z';
+    const expiredPendingTs = '2026-12-08T11:55:00.000Z';
+
+    const existingRows = [
+      normalizeRecord({ id: 'EV-I-0000277', estado: 'INICIO', timestamp: phantomTs, olt: 'Nodo A' }),
+      normalizeRecord({ id: 'EV-I-0000279', estado: 'INICIO', timestamp: freshPendingTs, olt: 'Nodo B' }),
+      normalizeRecord({ id: 'EV-I-0000280', estado: 'INICIO', timestamp: expiredPendingTs, olt: 'Nodo C' }),
+      normalizeRecord({ id: 'EV-I-0000275', estado: 'INICIO', timestamp: '2026-12-08T10:00:00.000Z', olt: 'Nodo Old' }),
+    ];
+
+    const incomingRows = [
+      normalizeRecord({ id: 'EV-I-0000277', estado: 'INICIO', timestamp: '2026-12-08T11:50:00.000Z', olt: 'Real 277' }),
+      normalizeRecord({ id: 'EV-I-0000278', estado: 'INICIO', timestamp: phantomTs, olt: 'Nodo A' }),
+    ];
+
+    const pendingKeys = new Set([
+      `EV-I-0000277|${phantomTs}`,
+      `EV-I-0000279|${freshPendingTs}`,
+      `EV-I-0000280|${expiredPendingTs}`,
+    ]);
+
+    const { rows, remainingPendingKeys } = reconcileSyncedRows(existingRows, incomingRows, {
+      pendingKeys,
+      maxPendingAgeMs: 120000,
+      nowMs,
+    });
+
+    assert.deepEqual(
+      rows.map((r) => `${r.id}:${r.olt}`),
+      [
+        'EV-I-0000277:Real 277',
+        'EV-I-0000278:Nodo A',
+        'EV-I-0000279:Nodo B',
+      ]
+    );
+    assert.deepEqual(Array.from(remainingPendingKeys), [`EV-I-0000279|${freshPendingTs}`]);
+  });
+
+  it('builds validated local actionDate preserving fallback seconds and milliseconds', () => {
+    const fallback = new Date(2026, 11, 8, 10, 0, 42, 321);
+    const d1 = buildActionDate('2026-12-08', '14:30', fallback);
+    assert.ok(d1 instanceof Date);
+    assert.equal(d1.getFullYear(), 2026);
+    assert.equal(d1.getMonth(), 11);
+    assert.equal(d1.getDate(), 8);
+    assert.equal(d1.getHours(), 14);
+    assert.equal(d1.getMinutes(), 30);
+    assert.equal(d1.getSeconds(), 42);
+    assert.equal(d1.getMilliseconds(), 321);
+
+    const d2 = buildActionDate('2026-12-08', '9:05', fallback);
+    assert.equal(d2.getHours(), 9);
+    assert.equal(d2.getMinutes(), 5);
+
+    assert.equal(buildActionDate('', '14:30', fallback), null);
+    assert.equal(buildActionDate('2026-12-08', '', fallback), null);
+    assert.equal(buildActionDate('2026-02-31', '14:30', fallback), null);
+    assert.equal(buildActionDate('2026-12-08', '25:00', fallback), null);
+  });
+
+  it('detects when an actionDate is earlier than the event start date and time', () => {
+    const before = new Date(2026, 11, 7, 8, 59, 0, 0);
+    const equal = new Date(2026, 11, 7, 9, 0, 0, 0);
+    const after = new Date(2026, 11, 8, 9, 0, 0, 0);
+
+    assert.equal(isActionBeforeStart('2026-12-07', '09:00', before), true);
+    assert.equal(isActionBeforeStart('2026-12-07', '09:00', equal), false);
+    assert.equal(isActionBeforeStart('2026-12-07', '09:00', after), false);
+    assert.equal(isActionBeforeStart('', '09:00', before), false);
+    assert.equal(isActionBeforeStart('2026-12-07', '', before), false);
+  });
+
+  it('calculates multi-day duration when fechaAccion is passed to calculateDuration', () => {
+    assert.equal(
+      calculateDuration('2026-12-07', '09:00', '10:30', '2026-12-08'),
+      '25 hora(s) 30 minuto(s)'
+    );
+    assert.equal(
+      calculateDuration('2026-12-07', '10:00', '09:00', '2026-12-06'),
+      ''
     );
   });
 });

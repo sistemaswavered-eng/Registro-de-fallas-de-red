@@ -51,6 +51,7 @@ function filterOptions(queryText) {
 }
 
 export function populateOlts(rows) {
+  const selectedSet = new Set(getCheckedOlts());
   const extra = Array.from(
     new Set(
       rows
@@ -70,7 +71,8 @@ export function populateOlts(rows) {
         .map((olt) => {
           const safeOlt = escapeHtml(olt);
           const safeLower = escapeHtml(olt.toLowerCase());
-          return `<label class="ms-opt" data-txt="${safeLower}"><input type="checkbox" value="${safeOlt}"> ${safeOlt}</label>`;
+          const checkedAttr = selectedSet.has(olt) ? ' checked' : '';
+          return `<label class="ms-opt" data-txt="${safeLower}"><input type="checkbox" value="${safeOlt}"${checkedAttr}> ${safeOlt}</label>`;
         })
         .join('');
       return `<div class="ms-group">${escapeHtml(groupName)}</div>${opts}`;

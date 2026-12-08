@@ -83,7 +83,6 @@
   --status-inicio-bg: rgba(180, 83, 9, 0.1);
   --status-actualizacion: #436280;
   --status-actualizacion-bg: #dbe4ed;
-  --status-monitoreo: #64748b;
   --status-finalizacion: #047857;
   --status-finalizacion-bg: rgba(4, 120, 87, 0.1);
   --status-danger: #b91c1c;
@@ -183,7 +182,6 @@
   --status-inicio-bg: rgba(245, 158, 11, 0.16);
   --status-actualizacion: #93c5fd;
   --status-actualizacion-bg: rgba(96, 165, 250, 0.16);
-  --status-monitoreo: #94a3b8;
   --status-finalizacion: #34d399;
   --status-finalizacion-bg: rgba(52, 211, 153, 0.16);
   --status-danger: #f87171;

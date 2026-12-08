@@ -32,7 +32,6 @@ export function normalizeRecord(raw = {}) {
     horaAccion: normalizeTimeString(raw.horaAccion),
     tipoFalla: raw.tipoFalla || '',
     olt: raw.olt || '',
-    origen: raw.origen || '',
     tarjeta: raw.tarjeta || '',
     pon: raw.pon || '',
     cajaNap: raw.cajaNap || '',
@@ -121,32 +120,102 @@ export function getNextCorrelativo(rows) {
 export function getStatusClass(estado) {
   if (estado === 'INICIO') return 'inicio';
   if (estado === 'ACTUALIZACION') return 'actualizacion';
-  if (estado === 'MONITOREO') return 'monitoreo';
   return 'finalizacion';
 }
 
 /**
- * Calculates human-readable duration between start time and action time (supports midnight rollover).
+ * Calculates human-readable duration between start time and action time (supports multi-day fechaAccion or midnight rollover).
  */
-export function calculateDuration(fecha, horaInicio, horaAccion) {
+export function calculateDuration(fecha, horaInicio, horaAccion, fechaAccion = '') {
   const start = normalizeTimeString(horaInicio);
   const end = normalizeTimeString(horaAccion);
   if (!fecha || !start || !end) {
     return '';
   }
+  const hasExplicitActionDate = /^\d{4}-\d{2}-\d{2}$/.test(String(fechaAccion || '').trim());
+  const targetFecha = hasExplicitActionDate ? String(fechaAccion).trim() : fecha;
   let diffMs =
-    new Date(`${fecha}T${end}:00`) -
+    new Date(`${targetFecha}T${end}:00`) -
     new Date(`${fecha}T${start}:00`);
   if (Number.isNaN(diffMs)) {
     return '';
   }
   if (diffMs < 0) {
+    if (hasExplicitActionDate && targetFecha !== fecha) {
+      return '';
+    }
     diffMs += 86400000;
   }
   const totalMinutes = Math.floor(diffMs / 60000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   return `${hours ? `${hours} hora(s) ` : ''}${minutes ? `${minutes} minuto(s)` : ''}`;
+}
+
+/**
+ * Builds a validated local Date from YYYY-MM-DD and HH:MM strings, preserving fallback seconds/ms.
+ */
+export function buildActionDate(actionFecha, actionHora, fallbackDate = new Date()) {
+  const dateStr = String(actionFecha ?? '').trim();
+  const timeStr = normalizeTimeString(actionHora);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{2}:\d{2}$/.test(timeStr)) {
+    return null;
+  }
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const [hour, minute] = timeStr.split(':').map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return null;
+  }
+  const safeFallback =
+    fallbackDate instanceof Date && !Number.isNaN(fallbackDate.getTime())
+      ? fallbackDate
+      : new Date();
+  const parsed = new Date(
+    year,
+    month - 1,
+    day,
+    hour,
+    minute,
+    safeFallback.getSeconds(),
+    safeFallback.getMilliseconds()
+  );
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+/**
+ * Returns true when actionDate (at minute precision) precedes the event's start date and time.
+ */
+export function isActionBeforeStart(startFecha, startHora, actionDate) {
+  if (!(actionDate instanceof Date) || Number.isNaN(actionDate.getTime())) {
+    return false;
+  }
+  const dateStr = String(startFecha ?? '').trim();
+  const timeStr = normalizeTimeString(startHora);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{2}:\d{2}$/.test(timeStr)) {
+    return false;
+  }
+  const startDate = new Date(`${dateStr}T${timeStr}:00`);
+  if (Number.isNaN(startDate.getTime())) {
+    return false;
+  }
+  const actionMinute = new Date(
+    actionDate.getFullYear(),
+    actionDate.getMonth(),
+    actionDate.getDate(),
+    actionDate.getHours(),
+    actionDate.getMinutes(),
+    0,
+    0
+  );
+  return actionMinute.getTime() < startDate.getTime();
 }
 
 /**
@@ -183,14 +252,12 @@ export function computeEventStats(consolidated, nowDate = new Date()) {
   const today = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
   let inicio = 0;
   let actualizacion = 0;
-  let monitoreo = 0;
   let finalizacion = 0;
   let finalizadosHoy = 0;
 
   consolidated.forEach((ev) => {
     if (ev.estado === 'INICIO') inicio += 1;
     else if (ev.estado === 'ACTUALIZACION') actualizacion += 1;
-    else if (ev.estado === 'MONITOREO') monitoreo += 1;
     else if (ev.estado === 'FINALIZACION') {
       finalizacion += 1;
       if (ev.fechaFinal === today) {
@@ -199,15 +266,14 @@ export function computeEventStats(consolidated, nowDate = new Date()) {
     }
   });
 
-  const active = inicio + actualizacion + monitoreo;
-  const seguimiento = actualizacion + monitoreo;
+  const active = inicio + actualizacion;
+  const seguimiento = actualizacion;
 
   return {
     total: consolidated.length,
     active,
     inicio,
     actualizacion,
-    monitoreo,
     seguimiento,
     finalizacion,
     finalizadosHoy,
@@ -394,5 +460,126 @@ export function validateRequiredEventFields(fields = {}) {
     valid: missing.length === 0,
     missing,
     message,
+  };
+}
+
+/**
+ * Extracts a positive 7-digit zero-padded correlativo from an event ID or numeric string.
+ */
+export function extractCorrelativo(rawId) {
+  const str = String(rawId ?? '').trim();
+  if (!str) return '';
+  const parts = str.split('-');
+  const candidate = parts.length === 3 ? parts[2] : parts.length === 1 ? parts[0] : '';
+  if (!/^\d+$/.test(candidate)) {
+    return '';
+  }
+  const num = parseInt(candidate, 10);
+  if (Number.isNaN(num) || num <= 0) {
+    return '';
+  }
+  return String(num).padStart(7, '0');
+}
+
+/**
+ * Formats an event ID using the canonical prefix for the given estado.
+ */
+export function formatEventId(estado, corr) {
+  const padded = extractCorrelativo(corr);
+  if (!padded) return '';
+  if (estado === 'INICIO') return `EV-I-${padded}`;
+  if (estado === 'FINALIZACION') return `EV-F-${padded}`;
+  return `EV-A-${padded}`;
+}
+
+/**
+ * Validates whether an update/finalization reference points to a valid existing consolidated event.
+ */
+export function validateExistingEventReference({
+  estado = '',
+  rawId = '',
+  consolidated = [],
+} = {}) {
+  const trimmed = String(rawId ?? '').trim();
+  if (!estado || estado === 'INICIO' || !trimmed) {
+    return { valid: true, mode: 'new', corr: '', base: null, message: '' };
+  }
+
+  const corr = extractCorrelativo(trimmed);
+  if (!corr) {
+    return {
+      valid: false,
+      mode: 'invalid',
+      corr: '',
+      base: null,
+      message:
+        'ID de evento inválido. Usa el formato EV-I-0000001 o déjalo vacío para crear uno nuevo.',
+    };
+  }
+
+  const base =
+    consolidated.find((ev) => extractCorrelativo(ev.corr || ev.id) === corr) || null;
+  if (!base) {
+    return {
+      valid: false,
+      mode: 'not_found',
+      corr,
+      base: null,
+      message: `No existe un evento con el ID ${trimmed}. Verifica el correlativo o usa Actualizar desde la lista.`,
+    };
+  }
+
+  return { valid: true, mode: 'existing', corr, base, message: '' };
+}
+
+/**
+ * Reconciles authoritative incoming server rows with unconfirmed local pending rows,
+ * discarding phantom local rows whose ID was reassigned on the server or that expired.
+ */
+export function reconcileSyncedRows(
+  existingRows = [],
+  incomingRows = [],
+  { pendingKeys = new Set(), maxPendingAgeMs = 120000, nowMs = Date.now() } = {}
+) {
+  const map = new Map();
+  const incomingKeys = new Set();
+  const incomingSubmissionKeys = new Set();
+
+  incomingRows.forEach((row) => {
+    const key = recordKey(row);
+    map.set(key, row);
+    incomingKeys.add(key);
+    if (row.timestamp) {
+      incomingSubmissionKeys.add(`${row.timestamp}|${row.estado || row.tipoRegistro || ''}`);
+    }
+  });
+
+  const remainingPendingKeys = new Set();
+
+  existingRows.forEach((row) => {
+    const key = recordKey(row);
+    if (!pendingKeys.has(key)) {
+      return;
+    }
+    if (incomingKeys.has(key)) {
+      return;
+    }
+    const subKey = row.timestamp
+      ? `${row.timestamp}|${row.estado || row.tipoRegistro || ''}`
+      : '';
+    if (subKey && incomingSubmissionKeys.has(subKey)) {
+      return;
+    }
+    const ts = Date.parse(row.timestamp);
+    const isFresh = !Number.isNaN(ts) && nowMs - ts < maxPendingAgeMs;
+    if (isFresh && !map.has(key)) {
+      map.set(key, row);
+      remainingPendingKeys.add(key);
+    }
+  });
+
+  return {
+    rows: Array.from(map.values()),
+    remainingPendingKeys,
   };
 }

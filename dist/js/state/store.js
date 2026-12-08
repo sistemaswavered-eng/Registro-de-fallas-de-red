@@ -9,8 +9,8 @@ import {
   consolidateEvents,
   getLocalDateKey,
   isDateGroupExpanded,
-  mergeRecords,
   normalizeRecord,
+  reconcileSyncedRows,
   recordKey,
 } from '../domain/records.js';
 import {
@@ -35,6 +35,7 @@ export const store = {
   rows: initialRows,
   vistos,
   propios: new Set(),
+  pendingKeys: new Set(),
   bandeja: loadInbox(),
   primera: initialRows.length === 0,
   filtro: '',
@@ -52,7 +53,14 @@ export function getConsolidated() {
 
 export function applySyncedRows(rawArray) {
   const incoming = rawArray.map(normalizeRecord);
-  store.rows = mergeRecords(store.rows, incoming);
+  const prevKeySeq = store.rows.map(recordKey).join(',');
+  const { rows: reconciled, remainingPendingKeys } = reconcileSyncedRows(
+    store.rows,
+    incoming,
+    { pendingKeys: store.pendingKeys }
+  );
+  store.rows = reconciled;
+  store.pendingKeys = remainingPendingKeys;
 
   const nuevas = [];
   store.rows.forEach((row) => {
@@ -67,7 +75,8 @@ export function applySyncedRows(rawArray) {
   store.primera = false;
 
   const sig = buildSignature(store.rows);
-  const changed = sig !== store.lastSig;
+  const nextKeySeq = store.rows.map(recordKey).join(',');
+  const changed = sig !== store.lastSig || nextKeySeq !== prevKeySeq;
   if (changed) {
     store.lastSig = sig;
     saveRows(store.rows);
@@ -82,8 +91,10 @@ export function markOwnRecord(record) {
 
 export function addLocalRecord(record) {
   const normalized = normalizeRecord(record);
+  const key = recordKey(normalized);
   store.rows.push(normalized);
-  store.vistos.add(recordKey(normalized));
+  store.vistos.add(key);
+  store.pendingKeys.add(key);
   store.lastSig = buildSignature(store.rows);
   saveRows(store.rows);
   return normalized;
@@ -127,6 +138,7 @@ export function setConfig(feedUrl, atomicUrl) {
     store.rows = [];
     store.vistos = new Set();
     store.propios = new Set();
+    store.pendingKeys = new Set();
     store.primera = true;
     store.lastSig = buildSignature([]);
     saveRows([]);

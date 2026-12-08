@@ -1,10 +1,15 @@
 import { formatTicketText } from '../domain/formatters.js';
 import {
+  buildActionDate,
   calculateDuration,
-  getNextCorrelativo,
+  formatEventId,
+  getLocalDateKey,
+  isActionBeforeStart,
+  normalizeTimeString,
+  validateExistingEventReference,
   validateRequiredEventFields,
 } from '../domain/records.js';
-import { resolveNewEventId, sendEventPayload } from '../services/api.js';
+import { fetchFeed, resolveNewEventId, sendEventPayload } from '../services/api.js';
 import {
   addLocalRecord,
   getConsolidated,
@@ -26,7 +31,8 @@ function updateDurationField() {
   $('tiempoAfectacion').value = calculateDuration(
     $('fecha').value,
     $('hora').value,
-    $('horaAcc').value
+    $('horaAcc').value,
+    $('fechaAcc')?.value || ''
   );
 }
 
@@ -43,14 +49,18 @@ export function handleEstadoChange() {
   if (isInicio) {
     idInput.value = '';
     idInput.placeholder = 'Se generará al guardar...';
+    if ($('fechaAcc')) $('fechaAcc').value = '';
     $('horaAcc').value = '';
     $('tiempoAfectacion').value = '';
   } else {
+    const now = new Date();
     idInput.value = '';
     idInput.placeholder = 'Ej: EV-I-0000001';
-    $('horaAcc').value = new Date().toTimeString().slice(0, 5);
+    if ($('fechaAcc')) $('fechaAcc').value = getLocalDateKey(now);
+    $('horaAcc').value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     updateDurationField();
   }
+  clearFieldInvalidState(idInput);
 }
 
 const REQUIRED_FIELD_TARGETS = {
@@ -72,6 +82,7 @@ function clearFieldErrors() {
   Object.values(REQUIRED_FIELD_TARGETS).forEach((id) => {
     clearFieldInvalidState($(id));
   });
+  clearFieldInvalidState($('idEvento'));
 }
 
 function markInvalidFields(missing) {
@@ -103,16 +114,27 @@ async function handleRegister(onEventRegistered) {
   const olt = getSelectedOlts();
   const rawId = $('idEvento').value.trim();
 
-  if (est && est !== 'INICIO' && rawId) {
-    const parts = rawId.split('-');
-    if (parts.length === 3) {
-      const base = getConsolidated().find((x) => x.corr === parts[2]);
-      if (base) {
-        if (!$('fecha').value) $('fecha').value = base.fecha;
-        if (!$('hora').value) $('hora').value = base.hora;
-        if (!$('cat').value) $('cat').value = base.tipoFalla;
-      }
+  const refCheck = validateExistingEventReference({
+    estado: est,
+    rawId,
+    consolidated: getConsolidated(),
+  });
+  if (!refCheck.valid) {
+    clearFieldErrors();
+    const idEl = $('idEvento');
+    if (idEl) {
+      idEl.classList.add('field-invalid');
+      idEl.setAttribute('aria-invalid', 'true');
+      if (typeof idEl.focus === 'function') idEl.focus();
     }
+    showToast(refCheck.message, 'alert-triangle');
+    return;
+  }
+
+  if (refCheck.mode === 'existing' && refCheck.base) {
+    if (!$('fecha').value) $('fecha').value = refCheck.base.fecha;
+    if (!$('hora').value) $('hora').value = refCheck.base.hora;
+    if (!$('cat').value) $('cat').value = refCheck.base.tipoFalla;
   }
 
   const validation = validateRequiredEventFields({
@@ -133,27 +155,64 @@ async function handleRegister(onEventRegistered) {
 
   clearFieldErrors();
 
+  if (
+    refCheck.mode === 'existing' &&
+    refCheck.base &&
+    refCheck.base.olt &&
+    olt !== refCheck.base.olt
+  ) {
+    const confirmed = confirm(
+      `El ID ${refCheck.base.id} corresponde a "${refCheck.base.olt}" (${refCheck.base.tipoFalla || 'sin tipo'}). ¿Seguro que deseas actualizar ese evento en lugar de registrar uno nuevo?`
+    );
+    if (!confirmed) return;
+  }
+
+  let actionDate = null;
+  if (est !== 'INICIO') {
+    const startFecha = refCheck.base?.fecha || $('fecha').value;
+    const startHora = refCheck.base?.hora || $('hora').value;
+    const actionFechaVal = $('fechaAcc')?.value || getLocalDateKey();
+    const actionHoraVal = $('horaAcc').value;
+    if (actionHoraVal) {
+      actionDate = buildActionDate(actionFechaVal, actionHoraVal, new Date());
+      if (!actionDate) {
+        showToast('Completa la fecha y hora de actualización', 'alert-triangle');
+        return;
+      }
+      if (isActionBeforeStart(startFecha, startHora, actionDate)) {
+        showToast('La fecha y hora de actualización no puede ser anterior al inicio del evento', 'alert-triangle');
+        return;
+      }
+    }
+  }
+
   const btn = $('btnRegistrar');
   isSubmitting = true;
   if (btn) btn.disabled = true;
 
   try {
-    let id = rawId;
+    let id;
     let corr;
 
-    if (est === 'INICIO' || !id) {
-      const allocated = await resolveNewEventId({
-        atomicUrl: store.atomicUrl,
-        feedUrl: store.feedUrl,
-        rows: store.rows,
-      });
+    if (refCheck.mode === 'new') {
+      let allocated;
+      try {
+        allocated = await resolveNewEventId({
+          atomicUrl: store.atomicUrl,
+          feedUrl: store.feedUrl,
+          rows: store.rows,
+          fetchFeedFn: fetchFeed,
+        });
+      } catch {
+        showToast('Sin conexión para generar un ID seguro. Intenta de nuevo.', 'alert-triangle');
+        return;
+      }
       corr = allocated.corr;
-      id = allocated.id;
+      id = formatEventId(est, corr);
     } else {
-      const parts = id.split('-');
-      corr = parts.length === 3 ? parts[2] : getNextCorrelativo(store.rows);
-      id = `EV-${est === 'FINALIZACION' ? 'F' : 'A'}-${corr}`;
-      const base = getConsolidated().find((x) => x.corr === corr);
+      corr = refCheck.corr;
+      id = formatEventId(est, corr);
+      const base = refCheck.base;
       if (base) {
         $('fecha').value = base.fecha;
         $('hora').value = base.hora;
@@ -173,10 +232,9 @@ async function handleRegister(onEventRegistered) {
       analista: $('nAna').value,
       fecha: $('fecha').value,
       hora: $('hora').value,
-      horaAccion: est !== 'INICIO' ? $('horaAcc').value : '',
+      horaAccion: est !== 'INICIO' ? normalizeTimeString($('horaAcc').value) : '',
       tipoFalla: $('cat').value,
       olt,
-      origen: $('origen').value,
       tarjeta: $('tarjeta').value,
       pon: $('pon').value,
       cajaNap: $('cajaNap').value,
@@ -186,20 +244,32 @@ async function handleRegister(onEventRegistered) {
       tiempoAfectacion: est !== 'INICIO' ? $('tiempoAfectacion').value : '',
       observacion: $('obs').value,
       acciones: est !== 'INICIO' ? $('acciones').value : '',
-      timestamp: new Date().toISOString(),
+      timestamp: (est !== 'INICIO' && actionDate ? actionDate : new Date()).toISOString(),
       tipoRegistro: est,
     };
 
-    markOwnRecord(payload);
-    await sendEventPayload(store.feedUrl, payload);
+    const sendResult = await sendEventPayload(store.feedUrl, payload);
+    if (sendResult?.id) {
+      payload.id = sendResult.id;
+      id = sendResult.id;
+    }
 
+    markOwnRecord(payload);
     const normalized = addLocalRecord(payload);
     pushInboxEntry(id, formatTicketText(normalized));
 
+    $('estado').value = '';
+    $('cat').value = '';
+    $('tarjeta').value = '';
+    $('pon').value = '';
+    $('cajaNap').value = '';
+    $('coord').value = '';
+    $('usu').value = '';
     $('idEvento').value = '';
     $('obs').value = '';
     $('acciones').value = '';
     $('ticket').value = '';
+    if ($('fechaAcc')) $('fechaAcc').value = '';
     $('horaAcc').value = '';
     $('tiempoAfectacion').value = '';
     fillDefaultDateTime();
@@ -219,6 +289,7 @@ export function initRegisterView({ onEventRegistered, onConfigSaved }) {
   $('cfgAtomic').value = store.atomicUrl;
 
   $('estado').addEventListener('change', handleEstadoChange);
+  $('fechaAcc')?.addEventListener('change', updateDurationField);
   $('horaAcc').addEventListener('change', updateDurationField);
   $('fecha').addEventListener('change', updateDurationField);
   $('hora').addEventListener('change', updateDurationField);
@@ -232,6 +303,10 @@ export function initRegisterView({ onEventRegistered, onConfigSaved }) {
         clearFieldInvalidState(el);
       }
     });
+  });
+
+  $('idEvento')?.addEventListener('input', () => {
+    clearFieldInvalidState($('idEvento'));
   });
 
   $('msOpts')?.addEventListener('change', () => {

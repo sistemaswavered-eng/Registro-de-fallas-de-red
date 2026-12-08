@@ -51,6 +51,16 @@ function getOrCreateSheet(ss, name, headers) {
 
 const LAST_CORR_PROP = 'LAST_CORR';
 
+function padCorr(num) {
+  return ('0000000' + String(num)).slice(-7);
+}
+
+function formatEventIdForEstado(estado, corrStr) {
+  if (estado === 'INICIO') return 'EV-I-' + corrStr;
+  if (estado === 'FINALIZACION') return 'EV-F-' + corrStr;
+  return 'EV-A-' + corrStr;
+}
+
 function extractCorrNumber(id) {
   const parts = String(id || '').split('-');
   if (parts.length !== 3) return 0;
@@ -70,16 +80,32 @@ function getMaxCorrInSheet(sheet) {
   return max;
 }
 
-function hasInicioForCorr(sheet, corrNum) {
+function hasAnyRowForCorr(sheet, corrNum) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2 || corrNum <= 0) return false;
-  const data = sheet.getRange(2, 1, lastRow - 1, 2).getDisplayValues();
-  for (let i = 0; i < data.length; i += 1) {
-    if (extractCorrNumber(data[i][0]) === corrNum && data[i][1] === 'INICIO') {
+  const ids = sheet.getRange(2, 1, lastRow - 1, 1).getDisplayValues();
+  for (let i = 0; i < ids.length; i += 1) {
+    if (extractCorrNumber(ids[i][0]) === corrNum) {
       return true;
     }
   }
   return false;
+}
+
+function findExistingSubmission(sheet, timestamp, estado) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2 || !timestamp) return null;
+  const data = sheet.getRange(2, 1, lastRow - 1, 19).getDisplayValues();
+  for (let i = 0; i < data.length; i += 1) {
+    if (data[i][18] === timestamp && data[i][1] === estado) {
+      const corrNum = extractCorrNumber(data[i][0]);
+      return {
+        id: data[i][0] || '',
+        corr: corrNum > 0 ? padCorr(corrNum) : '',
+      };
+    }
+  }
+  return null;
 }
 
 function syncLastCorrProperty(corrNum) {
@@ -96,7 +122,7 @@ function allocateNextCorrelativo(sheet) {
   const sheetMax = getMaxCorrInSheet(sheet);
   const nextNum = Math.max(stored, sheetMax) + 1;
   props.setProperty(LAST_CORR_PROP, String(nextNum));
-  return ('0000000' + String(nextNum)).slice(-7);
+  return padCorr(nextNum);
 }
 
 function doGet(e) {
@@ -133,7 +159,6 @@ function doGet(e) {
       horaAccion: row[5] || '',
       tipoFalla: row[6] || '',
       olt: row[7] || '',
-      origen: row[8] || '',
       tarjeta: row[9] || '',
       pon: row[10] || '',
       cajaNap: row[11] || '',
@@ -174,23 +199,50 @@ function doPost(e) {
         .getRange(nextRow, 1, 1, cierreRow.length)
         .setNumberFormat('@')
         .setValues([cierreRow]);
+      SpreadsheetApp.flush();
       return jsonResponse({ ok: true, action: 'cierre_jornada' });
     }
 
     const eventsSheet = getOrCreateSheet(ss, EVENTS_SHEET_NAME, EVENTS_HEADERS);
+    const estado = p.estado || p.tipoRegistro || '';
+    const incomingTimestamp = p.timestamp || '';
+    const existing = findExistingSubmission(eventsSheet, incomingTimestamp, estado);
+    if (existing) {
+      return jsonResponse({
+        ok: true,
+        id: existing.id,
+        corr: existing.corr,
+        reassigned: false,
+        deduplicated: true,
+      });
+    }
+
     let finalId = p.id || '';
-    const isInicio = p.estado === 'INICIO' || p.tipoRegistro === 'INICIO';
+    const isInicio = estado === 'INICIO' || p.tipoRegistro === 'INICIO';
     const incomingCorr = extractCorrNumber(finalId);
+    let finalCorr = '';
+    let reassigned = false;
 
     if (isInicio) {
-      if (!incomingCorr || hasInicioForCorr(eventsSheet, incomingCorr)) {
-        const safeCorr = allocateNextCorrelativo(eventsSheet);
-        finalId = 'EV-I-' + safeCorr;
+      if (!incomingCorr || hasAnyRowForCorr(eventsSheet, incomingCorr)) {
+        finalCorr = allocateNextCorrelativo(eventsSheet);
+        finalId = 'EV-I-' + finalCorr;
+        reassigned = true;
       } else {
+        finalCorr = padCorr(incomingCorr);
+        finalId = 'EV-I-' + finalCorr;
         syncLastCorrProperty(incomingCorr);
       }
-    } else if (incomingCorr > 0) {
-      syncLastCorrProperty(incomingCorr);
+    } else {
+      if (!incomingCorr) {
+        finalCorr = allocateNextCorrelativo(eventsSheet);
+        finalId = formatEventIdForEstado(estado, finalCorr);
+        reassigned = true;
+      } else {
+        finalCorr = padCorr(incomingCorr);
+        finalId = formatEventIdForEstado(estado, finalCorr);
+        syncLastCorrProperty(incomingCorr);
+      }
     }
 
     const nextRow = Math.max(eventsSheet.getLastRow() + 1, 2);
@@ -203,7 +255,7 @@ function doPost(e) {
       p.horaAccion || '',
       p.tipoFalla || '',
       p.olt || '',
-      p.origen || '',
+      '',
       p.tarjeta || '',
       p.pon || '',
       p.cajaNap || '',
@@ -220,8 +272,15 @@ function doPost(e) {
       .getRange(nextRow, 1, 1, eventRow.length)
       .setNumberFormat('@')
       .setValues([eventRow]);
+    SpreadsheetApp.flush();
 
-    return jsonResponse({ ok: true, id: finalId });
+    return jsonResponse({
+      ok: true,
+      id: finalId,
+      corr: finalCorr,
+      reassigned: reassigned,
+      deduplicated: false,
+    });
   } finally {
     lock.releaseLock();
   }

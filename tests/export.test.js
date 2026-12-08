@@ -28,7 +28,7 @@ describe('export domain logic', () => {
     },
     {
       id: 'EV-I-0000002',
-      estado: 'MONITOREO',
+      estado: 'INICIO',
       tipoFalla: 'Afectación OLT',
       olt: 'OLT6-ZONA1',
       timestamp: '2026-12-07T10:00:00.000Z',
@@ -52,7 +52,7 @@ describe('export domain logic', () => {
     },
     {
       id: 'EV-I-0000002',
-      estado: 'MONITOREO',
+      estado: 'INICIO',
       tipoFalla: 'Afectación OLT',
       olt: 'OLT6-ZONA1',
       timestamp: '2026-12-07T10:00:00.000Z',
@@ -78,7 +78,6 @@ describe('export domain logic', () => {
         'Hora Acción',
         'Tipo de Falla',
         'Equipo / HUB / OLT',
-        'Origen',
         'Tarjeta',
         'PON',
         'Caja NAP',

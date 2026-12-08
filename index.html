@@ -10,9 +10,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=40">
-  <link rel="stylesheet" href="css/layout.css?v=40">
-  <link rel="stylesheet" href="css/components.css?v=40">
+  <link rel="stylesheet" href="css/variables.css?v=42">
+  <link rel="stylesheet" href="css/layout.css?v=42">
+  <link rel="stylesheet" href="css/components.css?v=42">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -261,10 +261,6 @@
               <span>Actualizados</span>
               <span class="tab-count" data-count-for="ACTUALIZACION">0</span>
             </button>
-            <button type="button" class="filter-btn" data-e="MONITOREO">
-              <span>Monitoreo</span>
-              <span class="tab-count" data-count-for="MONITOREO">0</span>
-            </button>
             <button type="button" class="filter-btn" data-e="FINALIZACION">
               <span>Finalizados</span>
               <span class="tab-count" data-count-for="FINALIZACION">0</span>
@@ -301,7 +297,7 @@
           <div class="form-grid">
             <div>
               <label for="idEvento">ID EVENTO</label>
-              <input id="idEvento" class="input-event-id" readonly placeholder="Se generará al guardar...">
+              <input id="idEvento" class="input-event-id" readonly autocomplete="off" placeholder="Se generará al guardar...">
             </div>
             <div>
               <label for="estado">ESTADO DEL EVENTO <span class="required-mark">*</span></label>
@@ -342,12 +338,20 @@
               <input type="time" id="hora" required>
             </div>
             <div id="dAcc" class="col-span-full action-time-box is-hidden">
-              <label for="horaAcc">HORA DE REGISTRO DE LA ACCIÓN</label>
-              <input type="time" id="horaAcc">
+              <div class="form-grid form-grid--compact">
+                <div>
+                  <label for="fechaAcc">FECHA DE REGISTRO DE LA ACCIÓN</label>
+                  <input type="date" id="fechaAcc">
+                </div>
+                <div>
+                  <label for="horaAcc">HORA DE REGISTRO DE LA ACCIÓN</label>
+                  <input type="time" id="horaAcc">
+                </div>
+              </div>
               <label for="tiempoAfectacion">TIEMPO DE AFECTACIÓN (calculado)</label>
               <input id="tiempoAfectacion" readonly>
             </div>
-            <div>
+            <div class="col-span-full">
               <label for="cat">TIPO DE FALLA <span class="required-mark">*</span></label>
               <select id="cat" required>
                 <option value="">-- Seleccionar --</option>
@@ -360,10 +364,6 @@
                 <option>LOS Parcial-OLT</option>
                 <option>LOS Total-OLT</option>
               </select>
-            </div>
-            <div>
-              <label for="origen">ORIGEN DE LA FALLA</label>
-              <input id="origen" placeholder="Ej: Corte Corpoelec Santiago Mariño">
             </div>
             <div class="col-span-full">
               <label>HUB / OLT <span class="required-mark">*</span> <small>(puedes seleccionar varios)</small></label>
@@ -454,10 +454,6 @@
             <button type="button" class="filter-btn" data-ts="ACTUALIZACION">
               <span>Actualizados</span>
               <span class="tab-count" data-tcount="ACTUALIZACION">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-ts="MONITOREO">
-              <span>Monitoreo</span>
-              <span class="tab-count" data-tcount="MONITOREO">0</span>
             </button>
             <button type="button" class="filter-btn" data-ts="FINALIZACION">
               <span>Finalizados</span>
@@ -581,7 +577,6 @@
                 <option value="ACTIVOS">Solo activos (sin finalizar)</option>
                 <option value="INICIO">INICIO</option>
                 <option value="ACTUALIZACION">ACTUALIZACION</option>
-                <option value="MONITOREO">MONITOREO</option>
                 <option value="FINALIZACION">FINALIZACION</option>
               </select>
             </div>
@@ -609,9 +604,38 @@
       <label for="sEstado">Nuevo estado</label>
       <select id="sEstado">
         <option>ACTUALIZACION</option>
-        <option>MONITOREO</option>
         <option>FINALIZACION</option>
       </select>
+      <label for="sAna">Analista</label>
+      <select id="sAna">
+        <option>David Moro</option>
+        <option>Yunay Carreño</option>
+        <option>Verónica Cardona</option>
+        <option>Adaylouise Marin</option>
+        <option>Juan Valerio</option>
+        <option>Andrés Rodríguez</option>
+        <option>Oscar Ramírez</option>
+        <option>Kailyn Carrión</option>
+        <option>Leonardo Hernández</option>
+        <option>Moises Gómez</option>
+        <option>Valentina Noriega</option>
+        <option>Wuilmer Pulgar</option>
+        <option>Lucía Silva</option>
+        <option>Diego Indriago</option>
+        <option>S/A</option>
+      </select>
+      <div class="form-grid form-grid--compact">
+        <div>
+          <label for="sFecha">Fecha de actualización</label>
+          <input type="date" id="sFecha">
+        </div>
+        <div>
+          <label for="sHora">Hora de actualización</label>
+          <input type="time" id="sHora">
+        </div>
+      </div>
+      <label for="sTiempo">Tiempo de afectación (calculado)</label>
+      <input id="sTiempo" readonly>
       <label for="sObs">Observación</label>
       <textarea id="sObs" placeholder="¿Qué pasó ahora?"></textarea>
       <label for="sAcc">Acciones implementadas — opcional</label>
@@ -654,6 +678,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=40"></script>
+  <script type="module" src="js/main.js?v=42"></script>
 </body>
 </html>
