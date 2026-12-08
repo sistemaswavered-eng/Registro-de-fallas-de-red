@@ -1,0 +1,15 @@
+Options -Indexes
+DirectoryIndex index.php
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Bloquear acceso web directo a código fuente interno y archivos de configuración
+    RewriteRule ^src(/|$) - [F,L]
+    RewriteRule ^config.*\.php$ - [F,L]
+
+    # Reescribir rutas no físicas hacia index.php preservando el método HTTP (incluido OPTIONS)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+    RewriteRule ^ index.php [QSA,L]
+</IfModule>

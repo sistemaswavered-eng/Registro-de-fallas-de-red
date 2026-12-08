@@ -1,0 +1,11 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Bloquear acceso web a directorios internos y de repositorio
+    RewriteRule ^(database|tests|scripts|docs|api/src|\.git)(/|$) - [F,L]
+
+    # Bloquear acceso web a archivos de configuración, entorno y proyecto
+    RewriteRule (^|/)(package\.json|cloudflare\.config\.ts|\.env.*|api/config.*\.php)$ - [F,L]
+</IfModule>

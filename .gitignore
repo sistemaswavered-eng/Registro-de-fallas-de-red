@@ -1,0 +1,10 @@
+# Configuración local con credenciales
+api/config.local.php
+.env
+.env.*
+
+# Artefactos de compilación, dependencias y herramientas locales
+dist/
+.cloudflare/
+node_modules/
+.superpowers/
