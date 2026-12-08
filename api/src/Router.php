@@ -404,12 +404,28 @@ final class Router
         if ($prefix === '' || $prefix === '/') {
             return null;
         }
-        if ($path === $prefix) {
+        if (strcasecmp($path, $prefix) === 0) {
             return '/';
         }
-        if (str_starts_with($path, $prefix . '/')) {
+        $prefixWithSlash = $prefix . '/';
+        if (strncasecmp($path, $prefixWithSlash, strlen($prefixWithSlash)) === 0) {
             $rest = substr($path, strlen($prefix));
             return $rest === '' ? '/' : $rest;
+        }
+        if (function_exists('mb_strtolower') && function_exists('mb_strlen') && function_exists('mb_substr')) {
+            $pathLower = mb_strtolower($path, 'UTF-8');
+            $prefixLower = mb_strtolower($prefix, 'UTF-8');
+            if ($pathLower === $prefixLower) {
+                return '/';
+            }
+            $prefixLen = mb_strlen($prefix, 'UTF-8');
+            if (
+                mb_strlen($prefixLower, 'UTF-8') === $prefixLen
+                && str_starts_with($pathLower, $prefixLower . '/')
+            ) {
+                $rest = mb_substr($path, $prefixLen, null, 'UTF-8');
+                return $rest === '' ? '/' : $rest;
+            }
         }
         return null;
     }

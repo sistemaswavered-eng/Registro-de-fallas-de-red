@@ -1,6 +1,6 @@
 import { OLT_GROUPS } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
-import { joinOltSelection, matchesOltSearch } from '../domain/olt.js';
+import { groupEquipments, joinOltSelection, matchesOltSearch } from '../domain/olt.js';
 import { $ } from './dom.js';
 import { renderIcon } from './icons.js';
 
@@ -35,7 +35,7 @@ function filterOptions(queryText) {
     opt.classList.toggle('hide', !match);
     if (match) visibleOptions += 1;
   });
-  $('msEmpty').classList.toggle('is-hidden', visibleOptions > 0);
+  $('msEmpty')?.classList.toggle('is-hidden', visibleOptions > 0);
 
   document.querySelectorAll('#msOpts .ms-group').forEach((groupEl) => {
     let sibling = groupEl.nextElementSibling;
@@ -50,21 +50,30 @@ function filterOptions(queryText) {
   });
 }
 
-export function populateOlts(rows) {
+/**
+ * Renders grouped OLT/HUB checkboxes from the MySQL equipment catalog (falling back to OLT_GROUPS)
+ * plus any uncatalogued equipment names found in synced rows under DEL REGISTRO.
+ */
+export function populateOlts(rows = [], catalogEquipos = []) {
+  const optsEl = $('msOpts');
+  if (!optsEl) return;
+
   const selectedSet = new Set(getCheckedOlts());
+  const safeRows = Array.isArray(rows) ? rows : [];
   const extra = Array.from(
     new Set(
-      rows
-        .map((r) => r.olt)
+      safeRows
+        .map((r) => r?.olt)
         .filter(Boolean)
-        .flatMap((o) => o.split(' / ').map((s) => s.trim()).filter(Boolean))
+        .flatMap((o) => String(o).split(' / ').map((s) => s.trim()).filter(Boolean))
     )
   );
 
-  const known = new Set(Object.values(OLT_GROUPS).flat());
-  const groups = { ...OLT_GROUPS, 'DEL REGISTRO': extra.filter((x) => !known.has(x)) };
+  const baseGroups = groupEquipments(catalogEquipos, OLT_GROUPS);
+  const known = new Set(Object.values(baseGroups).flat());
+  const groups = { ...baseGroups, 'DEL REGISTRO': extra.filter((x) => !known.has(x)) };
 
-  $('msOpts').innerHTML = Object.entries(groups)
+  optsEl.innerHTML = Object.entries(groups)
     .filter(([, items]) => items.length > 0)
     .map(([groupName, items]) => {
       const opts = items

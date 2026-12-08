@@ -1,8 +1,25 @@
+function parsePositiveInt(value) {
+  if (
+    value === null ||
+    value === undefined ||
+    value === '' ||
+    typeof value === 'boolean'
+  ) {
+    return null;
+  }
+  const num = typeof value === 'number' ? value : Number(String(value).trim());
+  return Number.isInteger(num) && num > 0 ? num : null;
+}
+
 /**
- * Builds the unique composite key for a raw event row.
+ * Builds the unique key for a raw event row, preferring MySQL dbId when positive.
  */
 export function recordKey(record) {
-  return `${record.id}|${record.timestamp}`;
+  const dbId = parsePositiveInt(record?.dbId);
+  if (dbId !== null) {
+    return `db:${dbId}`;
+  }
+  return `${record?.id ?? ''}|${record?.timestamp ?? ''}`;
 }
 
 /**
@@ -23,33 +40,38 @@ export function normalizeTimeString(value) {
  * Normalizes a raw record object from the API or local form into a predictable shape.
  */
 export function normalizeRecord(raw = {}) {
+  const safeRaw = raw && typeof raw === 'object' ? raw : {};
   return {
-    id: raw.id || '',
-    estado: raw.estado || '',
-    analista: raw.analista || '',
-    fecha: raw.fecha || '',
-    hora: normalizeTimeString(raw.hora),
-    horaAccion: normalizeTimeString(raw.horaAccion),
-    tipoFalla: raw.tipoFalla || '',
-    olt: raw.olt || '',
-    tarjeta: raw.tarjeta || '',
-    pon: raw.pon || '',
-    cajaNap: raw.cajaNap || '',
-    coordenadasNap: raw.coordenadasNap || '',
-    ticket: raw.ticket || '',
-    usuarios: raw.usuarios ?? '',
-    tiempoAfectacion: raw.tiempoAfectacion || '',
-    observacion: raw.observacion || '',
-    acciones: raw.acciones || '',
-    timestamp: raw.timestamp || '',
-    tipoRegistro: raw.tipoRegistro || raw.estado || '',
+    dbId: parsePositiveInt(safeRaw.dbId),
+    id: safeRaw.id || '',
+    estado: safeRaw.estado || '',
+    analista: safeRaw.analista || '',
+    analistaId: parsePositiveInt(safeRaw.analistaId),
+    fecha: safeRaw.fecha || '',
+    hora: normalizeTimeString(safeRaw.hora),
+    horaAccion: normalizeTimeString(safeRaw.horaAccion),
+    tipoFalla: safeRaw.tipoFalla || '',
+    tipoFallaId: parsePositiveInt(safeRaw.tipoFallaId),
+    olt: safeRaw.olt || '',
+    equipoId: parsePositiveInt(safeRaw.equipoId),
+    tarjeta: safeRaw.tarjeta || '',
+    pon: safeRaw.pon || '',
+    cajaNap: safeRaw.cajaNap || '',
+    coordenadasNap: safeRaw.coordenadasNap || '',
+    ticket: safeRaw.ticket || '',
+    usuarios: safeRaw.usuarios ?? '',
+    tiempoAfectacion: safeRaw.tiempoAfectacion || '',
+    observacion: safeRaw.observacion || '',
+    acciones: safeRaw.acciones || '',
+    timestamp: safeRaw.timestamp || '',
+    tipoRegistro: safeRaw.tipoRegistro || safeRaw.estado || '',
   };
 }
 
 /**
  * Merges incoming rows with existing rows using recordKey, preferring incoming values on collision.
  */
-export function mergeRecords(existingRows, incomingRows) {
+export function mergeRecords(existingRows = [], incomingRows = []) {
   const map = new Map();
   existingRows.forEach((row) => map.set(recordKey(row), row));
   incomingRows.forEach((row) => map.set(recordKey(row), row));
@@ -71,9 +93,24 @@ export function consolidateEvents(rows) {
   });
 
   return Array.from(groups.entries()).map(([corr, history]) => {
-    const sorted = [...history].sort(
-      (a, b) => new Date(a.timestamp) - new Date(b.timestamp)
-    );
+    const sorted = [...history].sort((a, b) => {
+      const aDbId = parsePositiveInt(a?.dbId);
+      const bDbId = parsePositiveInt(b?.dbId);
+      if (aDbId !== null && bDbId !== null && aDbId !== bDbId) {
+        return aDbId - bDbId;
+      }
+      const tA = new Date(a.timestamp).getTime();
+      const tB = new Date(b.timestamp).getTime();
+      const validA = !Number.isNaN(tA);
+      const validB = !Number.isNaN(tB);
+      if (validA && validB && tA !== tB) {
+        return tA - tB;
+      }
+      if (validA !== validB) {
+        return validA ? -1 : 1;
+      }
+      return 0;
+    });
     const base = sorted.find((x) => x.tipoRegistro === 'INICIO') || sorted[0];
     const last = sorted[sorted.length - 1];
     const dup =
@@ -242,7 +279,9 @@ export function calculateElapsedSinceStart(fecha, hora, nowDate = new Date()) {
  * Builds a lightweight signature to detect whether rows changed.
  */
 export function buildSignature(rows) {
-  return `${rows.length}|${rows.length ? rows[rows.length - 1].timestamp : ''}`;
+  const list = Array.isArray(rows) ? rows : [];
+  const last = list.length ? list[list.length - 1] : null;
+  return `${list.length}|${last?.dbId ?? ''}|${last?.timestamp ?? ''}`;
 }
 
 /**

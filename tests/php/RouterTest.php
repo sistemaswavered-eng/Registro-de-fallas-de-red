@@ -199,6 +199,30 @@ test('Router::normalizePath strips query strings, script prefixes, subfolders, a
         '/registros',
         Router::normalizePath('/Mi%20Carpeta/api/registros', '/Mi Carpeta/api/index.php')
     );
+    assertSame(
+        '/registros',
+        Router::normalizePath('/registro-noc/api/registros?t=123', '/Registro-noc/api/index.php')
+    );
+    assertSame(
+        '/catalogs',
+        Router::normalizePath('/REGISTRO-NOC/API/catalogs', '/Registro-noc/api/index.php')
+    );
+    assertSame(
+        '/health',
+        Router::normalizePath('/registro-noc/api/index.php/health', '/Registro-noc/api/index.php')
+    );
+    assertSame(
+        '/registros/EV-I-0000279',
+        Router::normalizePath('/registro-noc/api/registros/EV-I-0000279', '/Registro-noc/api/index.php')
+    );
+    assertSame(
+        '/',
+        Router::normalizePath('/registro-noc/api', '/Registro-noc/api/index.php')
+    );
+    assertSame(
+        '/registro-noc/api2/registros',
+        Router::normalizePath('/registro-noc/api2/registros', '/Registro-noc/api/index.php')
+    );
 });
 
 test('Router::resolveCorsOrigin supports wildcard, matches configured origins, and blocks unlisted origins', function (): void {

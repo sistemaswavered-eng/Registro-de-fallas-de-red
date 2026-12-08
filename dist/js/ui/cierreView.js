@@ -1,6 +1,6 @@
 import { escapeHtml, formatCierreReport } from '../domain/formatters.js';
 import { getCierreCandidateEvents, getStatusClass } from '../domain/records.js';
-import { sendEventPayload } from '../services/api.js';
+import { saveCierreJornada } from '../services/api.js';
 import { getConsolidated, store } from '../state/store.js';
 import { $, copyText, openMailto, showToast } from './dom.js';
 
@@ -118,18 +118,46 @@ export function initCierreView() {
   );
   $('btnCierreNone').addEventListener('click', () => setCierreSelection(() => false));
 
+  let isSavingCierre = false;
   $('btnGuardarCierre').addEventListener('click', async () => {
+    if (isSavingCierre) return;
     renderCierrePreview();
-    await sendEventPayload(store.feedUrl, {
-      action: 'cierre_jornada',
-      archivoDestino: 'Reportes_de_cierre_de_jornadas',
-      turno: $('cTurno').value,
-      fecha: $('cFecha').value,
-      hora: $('cHora').value,
-      analista: $('cAna').value,
-      mensajeCompleto: $('cPrev').textContent,
-    });
-    showToast('Reporte de cierre guardado en Drive', 'cloud-check');
+
+    const btn = $('btnGuardarCierre');
+    isSavingCierre = true;
+    if (btn) btn.disabled = true;
+
+    try {
+      const res = await saveCierreJornada(store.apiBaseUrl, {
+        turno: $('cTurno').value,
+        fecha: $('cFecha').value,
+        hora: $('cHora').value,
+        analista: $('cAna').value,
+        mensajeCompleto: $('cPrev').textContent,
+      });
+
+      if (res?.persisted) {
+        showToast('Reporte de cierre guardado en MySQL', 'cloud-check');
+      } else if (res?.code === 'MIGRATION_REQUIRED') {
+        showToast(
+          'Cierre listo para copiar/correo. Ejecuta 001_enhancements.sql para guardarlo en MySQL.',
+          'alert-triangle'
+        );
+      } else {
+        showToast(
+          res?.message || 'No se pudo guardar el cierre en MySQL',
+          'alert-triangle'
+        );
+      }
+    } catch (err) {
+      showToast(
+        err?.message || 'No se pudo guardar el cierre en MySQL',
+        'alert-triangle'
+      );
+    } finally {
+      isSavingCierre = false;
+      if (btn) btn.disabled = false;
+    }
   });
 
   $('btnCopiarCierre').addEventListener('click', () => {

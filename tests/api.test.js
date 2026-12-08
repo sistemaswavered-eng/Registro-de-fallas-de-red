@@ -313,3 +313,68 @@ describe('cierres endpoints', () => {
     });
   });
 });
+
+describe('2xx invalid JSON or non-object payload handling', () => {
+  it('rejects fetchCatalogs, fetchRegistros, createRegistro, and saveCierreJornada with ApiError INVALID_JSON on 200 HTML/invalid JSON', async () => {
+    const html200Fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => JSON.parse('<html><body>Not JSON</body></html>'),
+    });
+
+    const cases = [
+      () => fetchCatalogs('api', html200Fetch),
+      () => fetchRegistros('api', {}, html200Fetch),
+      () => createRegistro('api', { estado: 'INICIO' }, html200Fetch),
+      () => saveCierreJornada('api', { turno: 'DIURNO' }, html200Fetch),
+    ];
+
+    for (const invoke of cases) {
+      await assert.rejects(invoke, (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.code, 'INVALID_JSON');
+        assert.equal(err.status, 200);
+        return true;
+      });
+    }
+  });
+
+  it('rejects fetchCatalogs, fetchRegistros, createRegistro, and saveCierreJornada with ApiError INVALID_JSON when 200 returns array, scalar, or null', async () => {
+    for (const invalidPayload of [[], 'ok', 123, true, null]) {
+      const mockFetch = async () => ({
+        ok: true,
+        status: 200,
+        json: async () => invalidPayload,
+      });
+
+      const cases = [
+        () => fetchCatalogs('api', mockFetch),
+        () => fetchRegistros('api', {}, mockFetch),
+        () => createRegistro('api', { estado: 'INICIO' }, mockFetch),
+        () => saveCierreJornada('api', { turno: 'DIURNO' }, mockFetch),
+      ];
+
+      for (const invoke of cases) {
+        await assert.rejects(invoke, (err) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.code, 'INVALID_JSON');
+          assert.equal(err.status, 200);
+          return true;
+        });
+      }
+    }
+  });
+
+  it('allows 204 No Content responses without throwing INVALID_JSON', async () => {
+    const mock204Fetch = async () => ({
+      ok: true,
+      status: 204,
+      json: async () => {
+        throw new SyntaxError('Unexpected end of JSON input');
+      },
+    });
+
+    const res = await saveCierreJornada('api', { turno: 'DIURNO' }, mock204Fetch);
+    assert.deepEqual(res, { ok: true, persisted: true, id: null });
+  });
+});

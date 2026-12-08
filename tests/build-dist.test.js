@@ -41,5 +41,10 @@ describe('buildDist static asset packager', () => {
     assert.equal(fs.existsSync(path.join(outDir, 'fondo.jpg')), false);
     assert.equal(fs.existsSync(path.join(outDir, 'scripts')), false);
     assert.equal(fs.existsSync(path.join(outDir, 'docs')), false);
+    assert.equal(fs.existsSync(path.join(outDir, 'api')), false);
+    assert.equal(fs.existsSync(path.join(outDir, 'database')), false);
+    assert.equal(fs.existsSync(path.join(outDir, '.htaccess')), false);
+    assert.equal(fs.existsSync(path.join(outDir, '.gitignore')), false);
+    assert.equal(fs.existsSync(path.join(outDir, '.superpowers')), false);
   });
 });

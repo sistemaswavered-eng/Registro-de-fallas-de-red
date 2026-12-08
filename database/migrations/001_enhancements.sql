@@ -7,12 +7,16 @@ SET NAMES utf8mb4;
 ALTER TABLE `registros`
   ADD COLUMN `fecha_accion` DATE DEFAULT NULL AFTER `hora_accion`,
   ADD COLUMN `acciones` TEXT DEFAULT NULL AFTER `observacion`,
-  ADD COLUMN `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  ADD COLUMN `created_at` DATETIME DEFAULT NULL,
   ADD COLUMN `client_uid` VARCHAR(64) DEFAULT NULL,
   MODIFY COLUMN `coordenadas` TEXT DEFAULT NULL,
   ADD UNIQUE KEY `uq_registros_client_uid` (`client_uid`),
   ADD KEY `idx_registros_id_evento` (`id_evento`),
   ADD KEY `idx_registros_fecha_estado` (`fecha_inicio`, `estado`);
+
+-- Mantener NULL en filas históricas existentes y aplicar CURRENT_TIMESTAMP solo a inserciones directas futuras
+ALTER TABLE `registros`
+  MODIFY COLUMN `created_at` DATETIME NULL DEFAULT CURRENT_TIMESTAMP;
 
 -- 2. Tabla de cierres de jornada
 CREATE TABLE IF NOT EXISTS `cierres_jornada` (

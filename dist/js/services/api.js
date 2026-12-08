@@ -1,161 +1,228 @@
-import { getNextCorrelativo } from '../domain/records.js';
+import { DEFAULT_API_BASE } from '../config.js';
 
 /**
- * Fetches the remote Google Apps Script JSON feed with cache disabled.
+ * Structured error thrown when the MySQL/PHP REST API responds with an error status.
  */
-export async function fetchFeed(feedUrl) {
-  const separator = feedUrl.includes('?') ? '&' : '?';
-  const response = await fetch(`${feedUrl}${separator}t=${Date.now()}`, {
-    cache: 'no-store',
-  });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+export class ApiError extends Error {
+  constructor(message, { status = 0, code = null, details = null } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
   }
-  const data = await response.json();
-  if (!Array.isArray(data)) {
-    throw new Error('Invalid feed payload');
-  }
-  return data;
 }
 
 /**
- * Requests an atomically reserved next correlativo / INICIO event ID from Google Apps Script.
+ * Builds a normalized REST API endpoint URL with optional query parameters,
+ * ignoring undefined, null, and empty-string parameter values.
  */
-export async function requestNextEventId(
-  endpointUrl,
+export function buildApiUrl(apiBase, endpointPath, params = {}) {
+  const rawBase = typeof apiBase === 'string' ? apiBase.trim() : '';
+  const base = rawBase === '' ? DEFAULT_API_BASE : rawBase.replace(/\/+$/, '');
+  const rawPath = String(endpointPath ?? '').trim().replace(/^\/+/, '');
+  const path = rawPath ? `/${rawPath}` : '';
+  const url = `${base}${path}` || '/';
+
+  const search = new URLSearchParams();
+  if (params && typeof params === 'object') {
+    for (const [key, value] of Object.entries(params)) {
+      if (value === undefined || value === null || value === '') {
+        continue;
+      }
+      search.set(key, String(value));
+    }
+  }
+
+  const queryString = search.toString();
+  if (!queryString) {
+    return url;
+  }
+  return `${url}${url.includes('?') ? '&' : '?'}${queryString}`;
+}
+
+async function parseJsonSafe(response) {
+  if (!response || typeof response.json !== 'function') {
+    return null;
+  }
+  try {
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+function buildApiError(response, body) {
+  const status = response?.status ?? 0;
+  const message =
+    (body && (body.error || body.message)) || `HTTP ${status || 'Error'}`;
+  const code = body?.code ?? null;
+  const details = body?.details ?? null;
+  return new ApiError(message, { status, code, details });
+}
+
+async function requestJson(
+  url,
+  { method = 'GET', body, allowStatuses = [] } = {},
   fetchImpl = globalThis.fetch
 ) {
-  const separator = endpointUrl.includes('?') ? '&' : '?';
-  const response = await fetchImpl(
-    `${endpointUrl}${separator}action=next_id&t=${Date.now()}`,
-    { cache: 'no-store' }
-  );
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+  const headers = { Accept: 'application/json' };
+  const options = {
+    method,
+    cache: 'no-store',
+    headers,
+  };
+
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(body);
   }
-  const data = await response.json();
-  if (!data || Array.isArray(data) || data.corr === undefined || data.corr === null) {
-    throw new Error('Invalid atomic ID payload');
+
+  const response = await fetchImpl(url, options);
+  const parsed =
+    response?.status === 204 ? null : await parseJsonSafe(response);
+
+  if (!response.ok && !allowStatuses.includes(response.status)) {
+    throw buildApiError(response, parsed);
   }
-  const rawNum = parseInt(String(data.corr), 10);
-  if (Number.isNaN(rawNum) || rawNum <= 0) {
-    throw new Error('Invalid atomic ID payload');
+
+  if (
+    response.ok &&
+    response.status !== 204 &&
+    (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+  ) {
+    throw new ApiError('Respuesta JSON inválida del servidor', {
+      status: response.status,
+      code: 'INVALID_JSON',
+    });
   }
-  const corr = String(rawNum).padStart(7, '0');
-  const id = data.id || `EV-I-${corr}`;
-  return { corr, id };
+
+  return { response, body: parsed };
 }
 
 /**
- * Resolves a new INICIO event ID using the atomic endpoint (atomicUrl || feedUrl),
- * falling back to a fresh feed lookup before using cached rows.
+ * Checks API and MySQL database connectivity and schema capabilities (GET /health).
  */
-export async function resolveNewEventId({
-  atomicUrl = '',
-  feedUrl = '',
-  rows = [],
-  requestIdFn = requestNextEventId,
-  fetchFeedFn = null,
-} = {}) {
-  const endpoint = (atomicUrl || feedUrl || '').trim();
-  if (endpoint) {
-    try {
-      const reserved = await requestIdFn(endpoint);
-      if (reserved && reserved.corr) {
-        return {
-          corr: reserved.corr,
-          id: reserved.id || `EV-I-${reserved.corr}`,
-          atomic: true,
-        };
-      }
-    } catch {
-      // Fallback to fresh feed or local correlativo when offline or legacy endpoint returns full feed
-    }
-  }
-
-  let effectiveRows = Array.isArray(rows) ? rows : [];
-  let freshFeedFailed = false;
-  if (typeof fetchFeedFn === 'function' && (feedUrl || '').trim()) {
-    try {
-      const freshRows = await fetchFeedFn(feedUrl.trim());
-      if (Array.isArray(freshRows)) {
-        effectiveRows = [...effectiveRows, ...freshRows];
-      }
-    } catch {
-      freshFeedFailed = true;
-    }
-  }
-
-  if (freshFeedFailed && effectiveRows.length === 0) {
-    throw new Error('Sin conexión para generar un ID seguro');
-  }
-
-  const fallbackCorr = getNextCorrelativo(effectiveRows);
+export async function fetchHealth(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/health', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
   return {
-    corr: fallbackCorr,
-    id: `EV-I-${fallbackCorr}`,
-    atomic: false,
+    ok: Boolean(body?.ok),
+    database: body?.database ?? 'unknown',
+    capabilities:
+      body?.capabilities && typeof body.capabilities === 'object'
+        ? body.capabilities
+        : {},
   };
 }
 
 /**
- * Posts an event or report payload to the Google Apps Script endpoint.
- * Attempts a CORS POST first to read server-reassigned IDs, falling back to no-cors if blocked.
+ * Fetches normalized catalog lists from GET /catalogs.
  */
-export async function sendEventPayload(
-  feedUrl,
+export async function fetchCatalogs(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/catalogs', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  const data =
+    body?.data && typeof body.data === 'object' && !Array.isArray(body.data)
+      ? body.data
+      : body;
+  return {
+    analistas: Array.isArray(data?.analistas) ? data.analistas : [],
+    tiposFalla: Array.isArray(data?.tiposFalla) ? data.tiposFalla : [],
+    equipos: Array.isArray(data?.equipos) ? data.equipos : [],
+  };
+}
+
+/**
+ * Fetches failure records from GET /registros with optional incremental and search filters.
+ */
+export async function fetchRegistros(
+  apiBase,
+  { sinceId, estado, q, limit } = {},
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/registros', {
+    since_id: sinceId,
+    estado,
+    q,
+    limit,
+    t: Date.now(),
+  });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return {
+    data: Array.isArray(body?.data) ? body.data : [],
+    maxId: Number(body?.maxId ?? 0),
+    totalCount: Number(body?.totalCount ?? 0),
+  };
+}
+
+/**
+ * Creates a new failure event record via POST /registros with JSON payload.
+ */
+export async function createRegistro(
+  apiBase,
   payload,
   fetchImpl = globalThis.fetch
 ) {
-  const body = new URLSearchParams(payload);
-  try {
-    const response = await fetchImpl(feedUrl, {
-      method: 'POST',
-      body,
-    });
-    if (response && response.ok) {
-      try {
-        const data = await response.json();
-        if (data && typeof data === 'object' && !Array.isArray(data)) {
-          return {
-            confirmed: true,
-            ok: data.ok !== false,
-            id: data.id || payload.id || '',
-            corr: data.corr || '',
-            reassigned: Boolean(data.reassigned),
-            deduplicated: Boolean(data.deduplicated),
-          };
-        }
-      } catch {
-        // Non-JSON 2xx response
-      }
-      return {
-        confirmed: true,
-        ok: true,
-        id: payload.id || '',
-        corr: '',
-        reassigned: false,
-        deduplicated: false,
-      };
-    }
-  } catch {
-    try {
-      await fetchImpl(feedUrl, {
-        method: 'POST',
-        mode: 'no-cors',
-        body,
-      });
-    } catch {
-      // Network errors during no-cors POST are tolerated; local state remains intact
-    }
+  const url = buildApiUrl(apiBase, '/registros');
+  const { body } = await requestJson(
+    url,
+    { method: 'POST', body: payload ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    data: body?.data ?? null,
+    id: body?.id ?? payload?.id ?? '',
+    corr: body?.corr ?? '',
+    reassigned: Boolean(body?.reassigned),
+    deduplicated: Boolean(body?.deduplicated),
+  };
+}
+
+/**
+ * Persists a shift-closing report via POST /cierres, gracefully handling HTTP 501 MIGRATION_REQUIRED.
+ */
+export async function saveCierreJornada(
+  apiBase,
+  payload,
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/cierres');
+  const { response, body } = await requestJson(
+    url,
+    { method: 'POST', body: payload ?? {}, allowStatuses: [501] },
+    fetchImpl
+  );
+
+  if (response.status === 501) {
+    return {
+      ok: false,
+      persisted: false,
+      id: null,
+      code: body?.code || 'MIGRATION_REQUIRED',
+      message:
+        body?.error ||
+        body?.message ||
+        'La tabla cierres_jornada no está instalada',
+    };
   }
 
   return {
-    confirmed: false,
-    ok: false,
-    id: payload.id || '',
-    corr: '',
-    reassigned: false,
-    deduplicated: false,
+    ok: body?.ok !== false,
+    persisted: body?.persisted !== false,
+    id: body?.id ?? null,
+  };
+}
+
+/**
+ * Lists persisted shift-closing reports via GET /cierres.
+ */
+export async function fetchCierres(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/cierres', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return {
+    data: Array.isArray(body?.data) ? body.data : [],
+    migrationRequired: Boolean(body?.migrationRequired),
   };
 }

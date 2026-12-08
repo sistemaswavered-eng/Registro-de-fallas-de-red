@@ -79,10 +79,22 @@ async function requestJson(
   }
 
   const response = await fetchImpl(url, options);
-  const parsed = await parseJsonSafe(response);
+  const parsed =
+    response?.status === 204 ? null : await parseJsonSafe(response);
 
   if (!response.ok && !allowStatuses.includes(response.status)) {
     throw buildApiError(response, parsed);
+  }
+
+  if (
+    response.ok &&
+    response.status !== 204 &&
+    (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+  ) {
+    throw new ApiError('Respuesta JSON inválida del servidor', {
+      status: response.status,
+      code: 'INVALID_JSON',
+    });
   }
 
   return { response, body: parsed };

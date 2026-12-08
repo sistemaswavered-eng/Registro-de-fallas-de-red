@@ -1,13 +1,7 @@
-export const APP_VERSION = '42';
+export const APP_VERSION = '43';
 export const STORAGE_KEY = 'nocMovil';
-export const SPREADSHEET_ID = '1f_zPCUsVnhWqFLcwa5TuRD8m9gb0TrgjUkr-2m1xu1s';
-
-export const LEGACY_DEFAULT_FEEDS = [
-  'https://script.google.com/macros/s/AKfycbxVUCnvDyhH9N2Q3HOmCymvOuE1Z-Q84-dielK5p9DPwbYeLhHm0CutAN4Ixaea8bm4/exec',
-];
-
-export const DEFAULT_FEED =
-  'https://script.google.com/macros/s/AKfycbw45B46aX41X0ipEy7G9E5wEdGhH0NFOO6ealzuHxN0mT7SeCH1jGkkxsfJFElEz3Oe/exec';
+export const DB_SCHEMA_ID = 'mysql_registros_noc_v1';
+export const DEFAULT_API_BASE = 'api';
 
 export const MAIL_TO = 'fallasdered.wave@gmail.com';
 export const POLL_INTERVAL_MS = 8000;
