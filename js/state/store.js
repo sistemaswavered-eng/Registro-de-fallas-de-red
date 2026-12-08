@@ -1,6 +1,6 @@
 import {
   CLOSED_GROUPS_STEP,
-  DEFAULT_FEED,
+  DEFAULT_API_BASE,
   INITIAL_CLOSED_GROUPS,
   MAX_INBOX_ITEMS,
 } from '../config.js';
@@ -9,30 +9,83 @@ import {
   consolidateEvents,
   getLocalDateKey,
   isDateGroupExpanded,
+  mergeRecords,
   normalizeRecord,
   reconcileSyncedRows,
   recordKey,
 } from '../domain/records.js';
 import {
-  loadAtomicUrl,
-  loadFeedUrl,
+  loadApiBaseUrl,
+  loadCatalogs,
   loadInbox,
   loadRows,
   migrateDatabaseStorage,
-  saveAtomicUrl,
-  saveFeedUrl,
+  saveApiBaseUrl,
+  saveCatalogs,
   saveInbox,
   saveRows,
 } from '../services/storage.js';
+
+function computeMaxDbId(rows) {
+  let max = 0;
+  for (const row of rows) {
+    const dbId = Number(row?.dbId);
+    if (Number.isInteger(dbId) && dbId > max) {
+      max = dbId;
+    }
+  }
+  return max;
+}
+
+function collectNewRows(rows) {
+  const nuevas = [];
+  rows.forEach((row) => {
+    const key = recordKey(row);
+    if (!store.vistos.has(key)) {
+      store.vistos.add(key);
+      if (!store.primera && !store.propios.has(key)) {
+        nuevas.push(row);
+      }
+    }
+  });
+  store.primera = false;
+  return nuevas;
+}
+
+function hasRowContentChanged(prevRowsByKey, rowsToCheck) {
+  for (const row of rowsToCheck) {
+    const prev = prevRowsByKey.get(recordKey(row));
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(row)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function persistIfChanged(prevRowsByKey, prevKeySeq, rowsToCheck) {
+  const sig = buildSignature(store.rows);
+  const nextKeySeq = store.rows.map(recordKey).join(',');
+  const changed =
+    sig !== store.lastSig ||
+    nextKeySeq !== prevKeySeq ||
+    hasRowContentChanged(prevRowsByKey, rowsToCheck);
+  if (changed) {
+    store.lastSig = sig;
+    saveRows(store.rows);
+  }
+  return changed;
+}
 
 migrateDatabaseStorage();
 const initialRows = loadRows().map(normalizeRecord);
 const vistos = new Set(initialRows.map(recordKey));
 
 export const store = {
-  feedUrl: loadFeedUrl(),
-  atomicUrl: loadAtomicUrl(),
+  apiBaseUrl: loadApiBaseUrl(),
+  catalogs: loadCatalogs(),
+  capabilities: {},
   rows: initialRows,
+  lastDbId: computeMaxDbId(initialRows),
   vistos,
   propios: new Set(),
   pendingKeys: new Set(),
@@ -51,8 +104,12 @@ export function getConsolidated() {
   return consolidateEvents(store.rows);
 }
 
-export function applySyncedRows(rawArray) {
-  const incoming = rawArray.map(normalizeRecord);
+/**
+ * Replaces cached rows using an authoritative full-list sync response.
+ */
+export function applySyncedRows(rawArray = []) {
+  const incoming = (Array.isArray(rawArray) ? rawArray : []).map(normalizeRecord);
+  const prevRowsByKey = new Map(store.rows.map((row) => [recordKey(row), row]));
   const prevKeySeq = store.rows.map(recordKey).join(',');
   const { rows: reconciled, remainingPendingKeys } = reconcileSyncedRows(
     store.rows,
@@ -61,28 +118,48 @@ export function applySyncedRows(rawArray) {
   );
   store.rows = reconciled;
   store.pendingKeys = remainingPendingKeys;
+  store.lastDbId = computeMaxDbId(store.rows);
 
-  const nuevas = [];
-  store.rows.forEach((row) => {
-    const key = recordKey(row);
-    if (!store.vistos.has(key)) {
-      store.vistos.add(key);
-      if (!store.primera && !store.propios.has(key)) {
-        nuevas.push(row);
-      }
-    }
-  });
-  store.primera = false;
-
-  const sig = buildSignature(store.rows);
-  const nextKeySeq = store.rows.map(recordKey).join(',');
-  const changed = sig !== store.lastSig || nextKeySeq !== prevKeySeq;
-  if (changed) {
-    store.lastSig = sig;
-    saveRows(store.rows);
-  }
+  const nuevas = collectNewRows(store.rows);
+  const changed = persistIfChanged(prevRowsByKey, prevKeySeq, store.rows);
 
   return { nuevas, changed };
+}
+
+/**
+ * Merges incremental rows returned after store.lastDbId and signals whether a full resync is needed.
+ */
+export function applyIncrementalRows({
+  data = [],
+  maxId = 0,
+  totalCount = 0,
+} = {}) {
+  const rawList = Array.isArray(data) ? data : [];
+  const numericMaxId = Number(maxId) || 0;
+  const numericTotalCount = Number(totalCount) || 0;
+  const needsFullResync =
+    numericMaxId < store.lastDbId ||
+    (rawList.length === 0 && numericTotalCount !== store.rows.length);
+
+  if (rawList.length === 0) {
+    return { nuevas: [], changed: false, needsFullResync };
+  }
+
+  const incoming = rawList.map(normalizeRecord);
+  const prevRowsByKey = new Map(store.rows.map((row) => [recordKey(row), row]));
+  const prevKeySeq = store.rows.map(recordKey).join(',');
+
+  incoming.forEach((row) => {
+    store.pendingKeys.delete(recordKey(row));
+  });
+
+  store.rows = mergeRecords(store.rows, incoming);
+  store.lastDbId = Math.max(store.lastDbId, numericMaxId, computeMaxDbId(incoming));
+
+  const nuevas = collectNewRows(store.rows);
+  const changed = persistIfChanged(prevRowsByKey, prevKeySeq, incoming);
+
+  return { nuevas, changed, needsFullResync };
 }
 
 export function markOwnRecord(record) {
@@ -92,9 +169,11 @@ export function markOwnRecord(record) {
 export function addLocalRecord(record) {
   const normalized = normalizeRecord(record);
   const key = recordKey(normalized);
-  store.rows.push(normalized);
+  store.rows = mergeRecords(store.rows, [normalized]);
   store.vistos.add(key);
-  store.pendingKeys.add(key);
+  if (normalized.dbId === null) {
+    store.pendingKeys.add(key);
+  }
   store.lastSig = buildSignature(store.rows);
   saveRows(store.rows);
   return normalized;
@@ -132,19 +211,47 @@ export function setFilter(estado) {
   store.filtro = estado;
 }
 
-export function setConfig(feedUrl, atomicUrl) {
-  const nextFeedUrl = (feedUrl || '').trim() || DEFAULT_FEED;
-  if (nextFeedUrl !== store.feedUrl) {
+/**
+ * Updates cached catalogs ({ analistas, tiposFalla, equipos }) in memory and storage.
+ */
+export function setCatalogs(catalogs) {
+  const next = {
+    analistas: Array.isArray(catalogs?.analistas) ? [...catalogs.analistas] : [],
+    tiposFalla: Array.isArray(catalogs?.tiposFalla) ? [...catalogs.tiposFalla] : [],
+    equipos: Array.isArray(catalogs?.equipos) ? [...catalogs.equipos] : [],
+  };
+  store.catalogs = next;
+  saveCatalogs(next);
+  return next;
+}
+
+/**
+ * Updates runtime API schema capabilities reported by GET /health.
+ */
+export function setCapabilities(capabilities) {
+  store.capabilities =
+    capabilities && typeof capabilities === 'object' && !Array.isArray(capabilities)
+      ? { ...capabilities }
+      : {};
+  return store.capabilities;
+}
+
+/**
+ * Updates the REST API base URL, resetting cached row state when pointing to a different backend.
+ */
+export function setApiBaseUrl(url) {
+  const nextApiBaseUrl =
+    typeof url === 'string' ? url.trim() || DEFAULT_API_BASE : DEFAULT_API_BASE;
+  if (nextApiBaseUrl !== store.apiBaseUrl) {
     store.rows = [];
     store.vistos = new Set();
     store.propios = new Set();
     store.pendingKeys = new Set();
     store.primera = true;
+    store.lastDbId = 0;
     store.lastSig = buildSignature([]);
     saveRows([]);
   }
-  store.feedUrl = nextFeedUrl;
-  store.atomicUrl = (atomicUrl || '').trim();
-  saveFeedUrl(store.feedUrl);
-  saveAtomicUrl(store.atomicUrl);
+  store.apiBaseUrl = nextApiBaseUrl;
+  saveApiBaseUrl(store.apiBaseUrl);
 }

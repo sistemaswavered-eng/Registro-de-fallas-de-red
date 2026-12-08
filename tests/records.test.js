@@ -27,21 +27,41 @@ import {
 } from '../js/domain/records.js';
 
 describe('records domain logic', () => {
-  it('builds a deterministic recordKey from id and timestamp', () => {
+  it('builds a deterministic recordKey preferring positive dbId and falling back to id and timestamp', () => {
+    assert.equal(
+      recordKey({ dbId: 406, id: 'EV-I-0000001', timestamp: '2026-12-07T09:00:00.000Z' }),
+      'db:406'
+    );
     assert.equal(
       recordKey({ id: 'EV-I-0000001', timestamp: '2026-12-07T09:00:00.000Z' }),
       'EV-I-0000001|2026-12-07T09:00:00.000Z'
     );
+    assert.equal(
+      recordKey({ dbId: 0, id: 'EV-I-0000001', timestamp: 't1' }),
+      'EV-I-0000001|t1'
+    );
+    assert.equal(
+      recordKey({ dbId: null, id: 'EV-I-0000001', timestamp: 't1' }),
+      'EV-I-0000001|t1'
+    );
   });
 
-  it('normalizes raw records with defaults and omits origen', () => {
+  it('normalizes raw records with defaults, MySQL foreign IDs, and omits origen', () => {
     const normalized = normalizeRecord({
+      dbId: 406,
       id: 'EV-I-0000001',
       estado: 'INICIO',
+      analistaId: 10,
+      tipoFallaId: 4,
+      equipoId: 22,
       origen: 'Corte eléctrico Corpoelec',
       usuarios: 0,
     });
 
+    assert.equal(normalized.dbId, 406);
+    assert.equal(normalized.analistaId, 10);
+    assert.equal(normalized.tipoFallaId, 4);
+    assert.equal(normalized.equipoId, 22);
     assert.equal(normalized.id, 'EV-I-0000001');
     assert.equal(normalized.estado, 'INICIO');
     assert.equal(Object.hasOwn(normalized, 'origen'), false);
@@ -50,6 +70,18 @@ describe('records domain logic', () => {
     assert.equal(normalized.observacion, '');
     assert.equal(normalized.acciones, '');
     assert.equal(normalized.coordenadasNap, '');
+
+    const withNullIds = normalizeRecord({
+      dbId: 0,
+      id: 'EV-I-0000002',
+      analistaId: '',
+      tipoFallaId: null,
+      equipoId: -1,
+    });
+    assert.equal(withNullIds.dbId, null);
+    assert.equal(withNullIds.analistaId, null);
+    assert.equal(withNullIds.tipoFallaId, null);
+    assert.equal(withNullIds.equipoId, null);
   });
 
   it('merges incoming records by recordKey without duplicating existing entries', () => {
@@ -67,6 +99,23 @@ describe('records domain logic', () => {
     assert.equal(merged[0].observacion, 'updated');
     assert.equal(merged[1].observacion, 'keep');
     assert.equal(merged[2].observacion, 'new');
+  });
+
+  it('keeps distinct dbId rows with identical id and timestamp when merging', () => {
+    const existing = [
+      normalizeRecord({ dbId: 388, id: 'EV-I-0000272', timestamp: '2026-12-06T08:50:00-04:00', observacion: 'Original 388' }),
+    ];
+    const incoming = [
+      normalizeRecord({ dbId: 388, id: 'EV-I-0000272', timestamp: '2026-12-06T08:50:00-04:00', observacion: 'Updated 388' }),
+      normalizeRecord({ dbId: 389, id: 'EV-I-0000272', timestamp: '2026-12-06T08:50:00-04:00', observacion: 'Duplicate 389' }),
+    ];
+
+    const merged = mergeRecords(existing, incoming);
+    assert.equal(merged.length, 2);
+    assert.equal(merged[0].dbId, 388);
+    assert.equal(merged[0].observacion, 'Updated 388');
+    assert.equal(merged[1].dbId, 389);
+    assert.equal(merged[1].observacion, 'Duplicate 389');
   });
 
   it('consolidates event lifecycle INICIO -> ACTUALIZACION -> FINALIZACION', () => {
@@ -124,6 +173,79 @@ describe('records domain logic', () => {
     assert.equal(dupTimestamp[0].dup, true);
   });
 
+  it('consolidates history ordered by dbId ascending even when rows share identical timestamps', () => {
+    const sharedStartTs = '2026-12-06T08:50:00-04:00';
+    const sharedEndTs = '2026-12-06T10:29:00-04:00';
+    const rows = [
+      normalizeRecord({
+        dbId: 392,
+        id: 'EV-F-0000272',
+        estado: 'FINALIZACION',
+        tipoRegistro: 'FINALIZACION',
+        fecha: '2026-12-06',
+        hora: '08:50',
+        horaAccion: '10:29',
+        timestamp: sharedEndTs,
+        observacion: 'Se restablece servicio en el HUB (392).',
+      }),
+      normalizeRecord({
+        dbId: 389,
+        id: 'EV-I-0000272',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-06',
+        hora: '08:50',
+        timestamp: sharedStartTs,
+        observacion: 'Laborando bajo respaldo de batería (389).',
+      }),
+      normalizeRecord({
+        dbId: 391,
+        id: 'EV-F-0000272',
+        estado: 'FINALIZACION',
+        tipoRegistro: 'FINALIZACION',
+        fecha: '2026-12-06',
+        hora: '08:50',
+        horaAccion: '10:29',
+        timestamp: sharedEndTs,
+        observacion: 'Se restablece servicio en el HUB (391).',
+      }),
+      normalizeRecord({
+        dbId: 390,
+        id: 'EV-A-0000272',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        fecha: '2026-12-06',
+        hora: '08:50',
+        horaAccion: '09:52',
+        timestamp: '2026-12-06T09:52:00-04:00',
+        observacion: 'Continúa sin servicio eléctrico.',
+      }),
+      normalizeRecord({
+        dbId: 388,
+        id: 'EV-I-0000272',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-06',
+        hora: '08:50',
+        timestamp: sharedStartTs,
+        tipoFalla: 'Corte eléctrico Corpoelec',
+        olt: 'HUB-VISTA-HERMOSA-CORPOELEC',
+        observacion: 'Laborando bajo respaldo de batería (388).',
+      }),
+    ];
+
+    const consolidated = consolidateEvents(rows);
+    assert.equal(consolidated.length, 1);
+    const ev = consolidated[0];
+    assert.equal(ev.corr, '0000272');
+    assert.equal(ev.n, 5);
+    assert.equal(ev.dup, true);
+    assert.equal(ev.dbId, 392);
+    assert.equal(ev.observacion, 'Se restablece servicio en el HUB (392).');
+    assert.equal(ev.tipoFalla, 'Corte eléctrico Corpoelec');
+    assert.equal(ev.olt, 'HUB-VISTA-HERMOSA-CORPOELEC');
+  });
+
   it('calculates next correlativo safely ignoring malformed ids', () => {
     assert.equal(getNextCorrelativo([]), '0000001');
     const rows = [
@@ -156,11 +278,22 @@ describe('records domain logic', () => {
     assert.equal(calculateElapsedSinceStart('invalid', 'bad', now), '0 min');
   });
 
-  it('builds a state signature from row count and last timestamp', () => {
-    assert.equal(buildSignature([]), '0|');
+  it('builds a state signature from row count, last dbId, and last timestamp', () => {
+    assert.equal(buildSignature([]), '0||');
     assert.equal(
       buildSignature([{ timestamp: 't1' }, { timestamp: 't2' }]),
-      '2|t2'
+      '2||t2'
+    );
+    assert.equal(
+      buildSignature([
+        { dbId: 388, timestamp: 't1' },
+        { dbId: 389, timestamp: 't1' },
+      ]),
+      '2|389|t1'
+    );
+    assert.notEqual(
+      buildSignature([{ dbId: 388, timestamp: 't1' }]),
+      buildSignature([{ dbId: 389, timestamp: 't1' }])
     );
   });
 
