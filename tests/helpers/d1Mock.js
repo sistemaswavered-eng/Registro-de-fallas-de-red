@@ -1,0 +1,135 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+function toPlainObject(row) {
+  if (!row || typeof row !== 'object') return row;
+  return { ...row };
+}
+
+class D1PreparedStatementMock {
+  constructor(sqlite, sql, boundValues = []) {
+    this.sqlite = sqlite;
+    this.sql = sql;
+    this.boundValues = boundValues;
+  }
+
+  bind(...values) {
+    return new D1PreparedStatementMock(this.sqlite, this.sql, values);
+  }
+
+  _executeAll() {
+    const stmt = this.sqlite.prepare(this.sql);
+    const rows = stmt.all(...this.boundValues);
+    return rows.map(toPlainObject);
+  }
+
+  _executeRun() {
+    if (/\bRETURNING\b/i.test(this.sql)) {
+      const rows = this._executeAll();
+      return {
+        success: true,
+        results: rows,
+        meta: {
+          changes: rows.length,
+          last_row_id: rows.length && rows[0].id !== undefined ? Number(rows[0].id) : 0,
+        },
+      };
+    }
+
+    const stmt = this.sqlite.prepare(this.sql);
+    const info = stmt.run(...this.boundValues);
+    return {
+      success: true,
+      results: [],
+      meta: {
+        changes: Number(info?.changes ?? 0),
+        last_row_id: Number(info?.lastInsertRowid ?? 0),
+      },
+    };
+  }
+
+  async first(columnName = null) {
+    const rows = this._executeAll();
+    const row = rows.length ? rows[0] : null;
+    if (!row) return null;
+    if (typeof columnName === 'string' && columnName.length > 0) {
+      return Object.prototype.hasOwnProperty.call(row, columnName) ? row[columnName] : null;
+    }
+    return row;
+  }
+
+  async all() {
+    const results = this._executeAll();
+    return {
+      success: true,
+      results,
+      meta: { changes: 0, last_row_id: 0 },
+    };
+  }
+
+  async run() {
+    return this._executeRun();
+  }
+}
+
+export function createD1Mock({ applyMigrations = true, applySeeds = true } = {}) {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+
+  const rootDir = process.cwd();
+  if (applyMigrations) {
+    const schemaSql = fs.readFileSync(path.join(rootDir, 'migrations', '0001_initial_schema.sql'), 'utf8');
+    sqlite.exec(schemaSql);
+  }
+  if (applySeeds) {
+    const seedSql = fs.readFileSync(path.join(rootDir, 'migrations', '0002_seed_catalogs.sql'), 'utf8');
+    sqlite.exec(seedSql);
+  }
+
+  const db = {
+    prepare(sql) {
+      return new D1PreparedStatementMock(sqlite, sql, []);
+    },
+    async batch(statements) {
+      if (!Array.isArray(statements) || statements.length === 0) {
+        return [];
+      }
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const stmt of statements) {
+          if (!(stmt instanceof D1PreparedStatementMock)) {
+            throw new TypeError('D1 batch expects prepared statements');
+          }
+          if (/^\s*(SELECT|PRAGMA|WITH)\b/i.test(stmt.sql) || /\bRETURNING\b/i.test(stmt.sql)) {
+            results.push(await stmt.all());
+          } else {
+            results.push(await stmt.run());
+          }
+        }
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (err) {
+        try {
+          sqlite.exec('ROLLBACK');
+        } catch {
+          // ignore rollback error
+        }
+        throw err;
+      }
+    },
+    async exec(sql) {
+      sqlite.exec(sql);
+      return { count: 1, duration: 0 };
+    },
+  };
+
+  return {
+    db,
+    sqlite,
+    close() {
+      sqlite.close();
+    },
+  };
+}

@@ -1,0 +1,40 @@
+import { bindings, defineConfig } from 'cf/config';
+import * as entrypoint from './worker/index.js' with { type: 'cf-worker' };
+
+const LOCAL_DEV_D1_ID = '11111111-1111-4111-8111-111111111111';
+
+export default defineConfig(({ mode }) => {
+  const prodDatabaseId = process.env.CLOUDFLARE_D1_ID?.trim();
+  const databaseId = prodDatabaseId || (mode === 'development' ? LOCAL_DEV_D1_ID : undefined);
+
+  return {
+    worker: {
+      name: 'registro-noc',
+      compatibilityDate: '2026-12-11',
+      compatibilityFlags: ['nodejs_compat'],
+      entrypoint,
+      assets: {
+        runWorkerFirst: ['/api/*'],
+      },
+      env: {
+        ASSETS: bindings.assets(),
+        DB: bindings.d1({
+          name: 'registro-noc-db',
+          ...(databaseId ? { id: databaseId } : {}),
+        }),
+        CORS_ALLOWED_ORIGINS: bindings.text('*'),
+      },
+      observability: {
+        enabled: true,
+        logs: {
+          enabled: true,
+          headSamplingRate: 1,
+        },
+        traces: {
+          enabled: true,
+          headSamplingRate: 0.05,
+        },
+      },
+    },
+  };
+});

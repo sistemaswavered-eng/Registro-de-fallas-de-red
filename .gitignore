@@ -4,8 +4,11 @@ api/config.local.php
 .env.*
 
 # Artefactos de compilación, dependencias y herramientas locales
+dist/
+.cloudflare/
 node_modules/
 .superpowers/
+migrations/9999_imported_history.sql
 
 # Datos JSON locales de cierres de jornada
 api/data/*.json

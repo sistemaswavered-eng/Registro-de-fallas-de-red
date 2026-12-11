@@ -1,0 +1,83 @@
+-- Semilla idempotente de catálogos iniciales (analistas, tipos_de_fallas, equipo_hub_olt) y secuencia
+
+INSERT OR IGNORE INTO analistas (id, nombre, nivel) VALUES
+  (1, 'Adaylouise Marin', '2'),
+  (2, 'Andres Rodriguez', '2'),
+  (3, 'David Moro', '2'),
+  (4, 'Diego Indriago', '1'),
+  (5, 'Kailyn Carrión', '1'),
+  (6, 'Leonardo Hernandez', '1'),
+  (7, 'Lucia Silva', '1'),
+  (8, 'Moises Gómez', '1'),
+  (9, 'Oscar Ramirez', '2'),
+  (10, 'Valentina Noriega', '1'),
+  (11, 'Verónica Cardona', '1'),
+  (12, 'Wuilmer Pulgar', '1'),
+  (13, 'Juan Valerio', '2'),
+  (14, 'Yunay Carreño', '2');
+
+INSERT OR IGNORE INTO tipos_de_fallas (id, descripcion) VALUES
+  (1, 'Afectación OLT'),
+  (2, 'Avería de Red'),
+  (3, 'Falla de energía en sectorial (RF)'),
+  (4, 'Falla eléctrica en el HUB'),
+  (5, 'LOS Parcial-OLT'),
+  (6, 'LOS Total-OLT'),
+  (7, 'Mtto. de Red óptica'),
+  (8, 'Problemas en NAP');
+
+INSERT OR IGNORE INTO equipo_hub_olt (id, descripcion) VALUES
+  (1, '202 - OLT-HUAWEI-CARUPANO(Wavered)'),
+  (2, '207 - OLT-HUAWEI-MARIÑO-BLUESKY(Wave)'),
+  (3, '208 - OLT-HUAWEI-ANTOLIN-VISTA-HERMOSA(Wave)'),
+  (4, '233 - OLT-HUAWEI-MGTA-ARISMENDI(Wave)'),
+  (5, '257 - OLT-HUAWEI-GARCIA-VILLAROSA(Wave)'),
+  (6, 'OLT1-N5BDPZ-ZONA3 / OLT2-N5BDPZ-ZONA3'),
+  (7, 'OLT1-N9-R1-ZONA3-MGTA'),
+  (8, 'OLT1-R3-ZONA1'),
+  (9, 'OLT2-N5BDPZ-ZONA3'),
+  (10, 'OLT3-N4BDR-ZONA3'),
+  (11, 'OLT3-N4BDR-ZONA3 / OLT5-N4BDR-ZONA3 / OLT4-N4BDR-ZONA3'),
+  (12, 'OLT5-N4BDR-ZONA3'),
+  (13, '5261-HUB-VISTA-HERMOSA'),
+  (14, 'HUB-ATAMO-CORPOELEC'),
+  (15, 'HUB-BLUESKY'),
+  (16, 'HUB-CARUPANO'),
+  (17, 'HUB-CARUPANO-CORPOELEC'),
+  (18, 'HUB-PUNTA-DE-PIEDRA-CORPOELEC'),
+  (19, 'HUB-PUNTA-DE-PIEDRAS'),
+  (20, 'HUB-VILLA-ROSA'),
+  (21, 'HUB-VILLA-ROSA-CORPOELEC'),
+  (22, 'HUB-VISTA-HERMOSA-CORPOELEC'),
+  (23, 'HUB-VISTA-HERMOSA-CORPOELEC / 5261-HUB-VISTA-HERMOSA'),
+  (24, 'Hub VSol - Boca de Pozo'),
+  (25, 'Hub VSol - Boca del Rio'),
+  (26, 'Nodo Casa Alta'),
+  (27, 'Nodo Espartacus'),
+  (28, 'Nodo Genoves'),
+  (29, 'Nodo Pinamar'),
+  (30, 'Nodo Riomar'),
+  (31, 'Nodo Spartasuits'),
+  (32, 'Nodo Villamar'),
+  (33, '270 - OLT-HUAWEI-MARGARITA-TUBORES(W');
+
+INSERT OR IGNORE INTO equipo_hub_olt (descripcion) VALUES
+  ('HUB-ATAMO-ARISMENDI'),
+  ('267 - OLT-HUAWEI-MARIÑO-BLUESKY-II(Wave)'),
+  ('271 - OLT-HUAWEI-CARUPANO-II Wave'),
+  ('OLT4-Z2-VENETUR'),
+  ('OLT6-ZONA1'),
+  ('OLT1-N5BDPZ-ZONA3'),
+  ('OLT2-R3-ZONA1'),
+  ('OLT2-R2-ZONA1-MGTA'),
+  ('OLT4-N4BDR-ZONA3'),
+  ('Hub VSol - La Isleta'),
+  ('Nodo Garden'),
+  ('Nodo La sierra'),
+  ('Nodo Las Guevaras'),
+  ('Nodo Venetur'),
+  ('Nodo Las Olas'),
+  ('Nodo Lomas del Encanto'),
+  ('Nodo Alaqua');
+
+INSERT OR IGNORE INTO correlativo_secuencia (id, last_corr) VALUES (1, 0);

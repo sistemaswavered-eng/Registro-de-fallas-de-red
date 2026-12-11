@@ -1,0 +1,364 @@
+import {
+  HttpError,
+  errorPayload,
+  jsonResponse,
+  parseJsonObject,
+  resolveCorsOrigin,
+} from './errors.js';
+import {
+  createAnalista,
+  createEquipo,
+  createTipoFalla,
+  deleteAnalista,
+  deleteEquipo,
+  deleteTipoFalla,
+  getAllCatalogs,
+  parseRequiredPositiveId,
+  readScalarString,
+  updateAnalista,
+  updateEquipo,
+  updateTipoFalla,
+} from './catalogRepository.js';
+import {
+  allocateNextCorrelativo,
+  createRegistro,
+  findRegistrosByCorrelativo,
+  getRegistroStats,
+  listRegistros,
+} from './registroRepository.js';
+import { createCierre, listCierres } from './cierreRepository.js';
+
+const STATIC_ROUTES = {
+  '/health': ['GET'],
+  '/catalogs': ['GET'],
+  '/catalogs/analistas': ['GET', 'POST'],
+  '/catalogs/equipos': ['GET', 'POST'],
+  '/catalogs/tipos-falla': ['GET', 'POST'],
+  '/stats': ['GET'],
+  '/next-id': ['GET'],
+  '/registros': ['GET', 'POST'],
+  '/cierres': ['GET', 'POST'],
+};
+
+const D1_CAPABILITIES = {
+  hasAcciones: true,
+  hasFechaAccion: true,
+  hasCreatedAt: true,
+  hasClientUid: true,
+  hasFechaActualizacion: true,
+  hasObservacionActualizacion: true,
+  hasCierresTable: true,
+  hasCorrelativoSeq: true,
+  equipoDescMaxLength: 150,
+  coordenadasMaxLength: null,
+};
+
+export function normalizeApiPath(pathname) {
+  let clean = String(pathname ?? '/').replace(/\/+/g, '/');
+  if (!clean.startsWith('/')) clean = `/${clean}`;
+  if (clean === '/api') {
+    clean = '/';
+  } else if (clean.startsWith('/api/')) {
+    clean = clean.slice(4);
+  }
+  if (clean.length > 1) {
+    clean = clean.replace(/\/+$/, '') || '/';
+  }
+  return clean;
+}
+
+function getAllowedOrigins(env) {
+  const raw = env?.CORS_ALLOWED_ORIGINS;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    return raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return ['*'];
+}
+
+function parseOptionalPositiveLimit(rawLimit, defaultValue) {
+  const limitStr = readScalarString(rawLimit, 'limit');
+  if (limitStr === '') return defaultValue;
+  if (!/^\d+$/.test(limitStr) || Number.parseInt(limitStr, 10) <= 0) {
+    throw new HttpError(400, 'El parámetro limit es inválido', 'INVALID_FILTER');
+  }
+  return Number.parseInt(limitStr, 10);
+}
+
+async function dispatchApi(request, env, routePath, query) {
+  const method = String(request.method ?? 'GET').toUpperCase().trim();
+
+  let corrParam = null;
+  let catalogResource = null;
+  let catalogIdParam = null;
+  let allowedMethods = STATIC_ROUTES[routePath] || null;
+
+  if (!allowedMethods) {
+    const catalogMatch = routePath.match(/^\/catalogs\/(analistas|equipos|tipos-falla)\/([^/]+)$/);
+    if (catalogMatch) {
+      allowedMethods = ['PUT', 'DELETE'];
+      catalogResource = catalogMatch[1];
+      catalogIdParam = catalogMatch[2];
+    } else {
+      const corrMatch = routePath.match(/^\/registros\/([^/]+)$/);
+      if (corrMatch) {
+        allowedMethods = ['GET'];
+        corrParam = corrMatch[1];
+      }
+    }
+  }
+
+  if (!allowedMethods) {
+    return errorPayload(404, 'Ruta no encontrada', 'NOT_FOUND');
+  }
+
+  if (method === 'OPTIONS') {
+    return { status: 204, body: null };
+  }
+
+  if (!allowedMethods.includes(method)) {
+    return errorPayload(405, 'Método no permitido', 'METHOD_NOT_ALLOWED');
+  }
+
+  const db = env?.DB;
+  if (!db) {
+    throw new HttpError(500, 'Base de datos D1 no configurada', 'DB_NOT_BOUND');
+  }
+
+  const readBody = async () => {
+    const raw = await request.text();
+    return parseJsonObject(raw);
+  };
+
+  if (routePath === '/health') {
+    await db.prepare('SELECT 1 AS ok').first();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        database: 'connected',
+        capabilities: { ...D1_CAPABILITIES },
+      },
+    };
+  }
+
+  if (routePath === '/catalogs') {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: await getAllCatalogs(db),
+      },
+    };
+  }
+
+  const staticCatalogMatch = routePath.match(/^\/catalogs\/(analistas|equipos|tipos-falla)$/);
+  if (staticCatalogMatch) {
+    const resource = staticCatalogMatch[1];
+    if (method === 'GET') {
+      const all = await getAllCatalogs(db);
+      const key = resource === 'tipos-falla' ? 'tiposFalla' : resource;
+      return {
+        status: 200,
+        body: { ok: true, data: all[key] },
+      };
+    }
+
+    const body = await readBody();
+    let created;
+    if (resource === 'analistas') {
+      created = await createAnalista(db, body);
+    } else if (resource === 'equipos') {
+      created = await createEquipo(db, body, D1_CAPABILITIES.equipoDescMaxLength);
+    } else {
+      created = await createTipoFalla(db, body);
+    }
+
+    return {
+      status: 201,
+      body: { ok: true, data: created },
+    };
+  }
+
+  if (catalogResource !== null && catalogIdParam !== null) {
+    const itemId = parseRequiredPositiveId(catalogIdParam, 'El ID del catálogo es inválido', 'INVALID_ID');
+
+    if (method === 'PUT') {
+      const body = await readBody();
+      let updated;
+      if (catalogResource === 'analistas') {
+        updated = await updateAnalista(db, itemId, body);
+      } else if (catalogResource === 'equipos') {
+        updated = await updateEquipo(db, itemId, body, D1_CAPABILITIES.equipoDescMaxLength);
+      } else {
+        updated = await updateTipoFalla(db, itemId, body);
+      }
+      return {
+        status: 200,
+        body: { ok: true, data: updated },
+      };
+    }
+
+    let deleted;
+    if (catalogResource === 'analistas') {
+      deleted = await deleteAnalista(db, itemId);
+    } else if (catalogResource === 'equipos') {
+      deleted = await deleteEquipo(db, itemId);
+    } else {
+      deleted = await deleteTipoFalla(db, itemId);
+    }
+    return {
+      status: 200,
+      body: { ok: true, id: deleted.id, deleted: true },
+    };
+  }
+
+  if (routePath === '/stats') {
+    return {
+      status: 200,
+      body: { ok: true, data: await getRegistroStats(db) },
+    };
+  }
+
+  if (routePath === '/next-id') {
+    const next = await allocateNextCorrelativo(db);
+    return {
+      status: 200,
+      body: { ok: true, corr: next.corr, id: next.id },
+    };
+  }
+
+  if (corrParam !== null) {
+    const rows = await findRegistrosByCorrelativo(db, corrParam);
+    if (rows.length === 0) {
+      return errorPayload(404, 'Evento no encontrado', 'NOT_FOUND');
+    }
+    return {
+      status: 200,
+      body: { ok: true, data: rows },
+    };
+  }
+
+  if (routePath === '/registros') {
+    if (method === 'GET') {
+      const result = await listRegistros(db, query);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          data: result.data,
+          maxId: result.maxId,
+          totalCount: result.totalCount,
+        },
+      };
+    }
+
+    const body = await readBody();
+    const created = await createRegistro(db, body);
+    return {
+      status: created.deduplicated ? 200 : 201,
+      body: {
+        ok: true,
+        data: created.data,
+        id: created.id,
+        corr: created.corr,
+        reassigned: created.reassigned,
+        deduplicated: created.deduplicated,
+      },
+    };
+  }
+
+  if (routePath === '/cierres') {
+    if (method === 'GET') {
+      const limit = parseOptionalPositiveLimit(query.limit ?? null, 30);
+      const month = readScalarString(query.month ?? null, 'month');
+      const result = await listCierres(db, {
+        limit,
+        month: month !== '' ? month : null,
+      });
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          data: result.data,
+          migrationRequired: result.migrationRequired,
+          storage: result.storage,
+        },
+      };
+    }
+
+    const body = await readBody();
+    const created = await createCierre(db, body);
+    return {
+      status: 201,
+      body: {
+        ok: true,
+        id: created.id,
+        persisted: created.persisted,
+        storage: created.storage,
+        data: created.data,
+      },
+    };
+  }
+
+  return errorPayload(404, 'Ruta no encontrada', 'NOT_FOUND');
+}
+
+export async function handleApiRequest(request, env) {
+  const startedAt = Date.now();
+  const url = new URL(request.url);
+  const routePath = normalizeApiPath(url.pathname);
+  const method = String(request.method ?? 'GET').toUpperCase();
+  const corsOrigin = resolveCorsOrigin(request.headers.get('Origin'), getAllowedOrigins(env));
+
+  const query = {};
+  for (const [k, v] of url.searchParams.entries()) {
+    query[k] = v;
+  }
+
+  try {
+    const res = await dispatchApi(request, env, routePath, query);
+    console.log(
+      JSON.stringify({
+        level: 'info',
+        method,
+        path: routePath,
+        status: res.status,
+        durationMs: Date.now() - startedAt,
+      })
+    );
+    return jsonResponse(res.body, { status: res.status, corsOrigin });
+  } catch (err) {
+    if (err instanceof HttpError) {
+      const payload = errorPayload(err.status, err.message, err.code, err.details);
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          method,
+          path: routePath,
+          status: payload.status,
+          code: err.code,
+          error: err.message,
+          durationMs: Date.now() - startedAt,
+        })
+      );
+      return jsonResponse(payload.body, { status: payload.status, corsOrigin });
+    }
+
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        method,
+        path: routePath,
+        status: 500,
+        code: 'INTERNAL_ERROR',
+        error: err instanceof Error ? err.message : String(err),
+        durationMs: Date.now() - startedAt,
+      })
+    );
+    const payload = errorPayload(500, 'Error interno del servidor', 'INTERNAL_ERROR');
+    return jsonResponse(payload.body, { status: 500, corsOrigin });
+  }
+}

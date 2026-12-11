@@ -1,0 +1,124 @@
+# Guía de Despliegue en Cloudflare (Plan Gratuito)
+
+Esta guía explica paso a paso cómo publicar **Registro-NOC** en una cuenta gratuita de **Cloudflare** usando **Workers + D1 (SQLite) + Static Assets**, sin alterar el entorno local de XAMPP/PHP.
+
+> [!NOTE]
+> En Windows PowerShell, ejecuta los binarios `.cmd` (`.\node_modules\.bin\cf.cmd` o `cf.cmd`) para evitar bloqueos por la política de ejecución de scripts `.ps1`.
+
+---
+
+## Requisitos previos
+
+- Node.js `>= 22.18` instalado (validado con `v26.13.1`).
+- Dependencias locales instaladas (`npm.cmd install`).
+- Cuenta gratuita de Cloudflare (`https://dash.cloudflare.com`).
+
+---
+
+## 1. Iniciar sesión en Cloudflare
+
+```powershell
+.\node_modules\.bin\cf.cmd auth login
+.\node_modules\.bin\cf.cmd auth whoami
+```
+
+Esto abrirá el navegador para autorizar el CLI `cf` y mostrará tu cuenta y correo activos.
+
+---
+
+## 2. Crear la base de datos D1 en Cloudflare
+
+```powershell
+.\node_modules\.bin\cf.cmd d1 create --name registro-noc-db
+```
+
+El comando devolverá un identificador `uuid` de la base de datos. Si deseas enlazar explícitamente el ID en [cloudflare.config.ts](file:///c:/xampp/htdocs/Registro-noc/cloudflare.config.ts), agrégalo dentro de `bindings.d1({ name: 'registro-noc-db', id: '<DATABASE_UUID>' })`.
+
+---
+
+## 3. Aplicar migraciones en producción (esquema + catálogos iniciales)
+
+Aplica [migrations/0001_initial_schema.sql](file:///c:/xampp/htdocs/Registro-noc/migrations/0001_initial_schema.sql) y [migrations/0002_seed_catalogs.sql](file:///c:/xampp/htdocs/Registro-noc/migrations/0002_seed_catalogs.sql) sobre la base de datos remota (usando el `<DATABASE_UUID>` o nombre creado):
+
+```powershell
+.\node_modules\.bin\cf.cmd d1 migrations apply <DATABASE_UUID> --dir ./migrations
+```
+
+Esto crea las 6 tablas (`analistas`, `equipo_hub_olt`, `tipos_de_fallas`, `registros`, `correlativo_secuencia`, `cierres_jornada`) y carga los 14 analistas, 8 tipos de falla y 50 equipos HUB/OLT.
+
+---
+
+## 4. (Opcional) Importar datos históricos desde MySQL / XAMPP
+
+Si ya tienes incidencias en `database/registros_noc.sql` (o un volcado reciente de phpMyAdmin) y quieres llevarlas a D1:
+
+1. Convierte el volcado MySQL a SQL compatible con D1:
+
+```powershell
+node scripts/export-mysql-dump-to-d1.mjs database/registros_noc.sql .cloudflare/import-history.sql
+```
+
+2. Verifica primero localmente sobre una base de datos simulada o ejecuta en D1 remoto dividiendo si el archivo supera el tamaño máximo de lote permitido por el API de D1. Puedes ejecutar consultas puntuales con:
+
+```powershell
+.\node_modules\.bin\cf.cmd d1 query <DATABASE_UUID> --sql "SELECT COUNT(*) AS total FROM registros"
+```
+
+---
+
+## 5. Probar localmente antes de publicar
+
+1. Aplica migraciones en la base D1 local (usa el ID local configurado en [cloudflare.config.ts](file:///c:/xampp/htdocs/Registro-noc/cloudflare.config.ts) para modo `development`):
+
+```powershell
+.\node_modules\.bin\cf.cmd d1 migrations apply 11111111-1111-4111-8111-111111111111 --dir ./migrations --local
+```
+
+2. Inicia el servidor local de Cloudflare Workers + Vite:
+
+```powershell
+.\node_modules\.bin\cf.cmd dev
+```
+
+3. Verifica en el navegador:
+   - `/` (interfaz principal carga correctamente sin errores en consola)
+   - `/api/health` (`ok: true`, `database: "connected"`)
+   - Crear un reporte de prueba, editar un catálogo en **Gestión** y guardar un **Cierre de jornada**.
+
+---
+
+## 6. Compilar y publicar en Cloudflare
+
+1. Ejecuta primero una compilación y simulación de despliegue:
+
+```powershell
+.\node_modules\.bin\cf.cmd build
+.\node_modules\.bin\cf.cmd deploy --dry-run
+```
+
+2. Publica en producción:
+
+```powershell
+.\node_modules\.bin\cf.cmd deploy
+```
+
+Al finalizar, `cf` mostrará la URL pública generada (`https://registro-noc.<tu-subdominio>.workers.dev`). Como el frontend y `/api/*` viven en el mismo origen, en **Configuración de conexión API MySQL** el valor por defecto `api` funciona automáticamente sin configuraciones adicionales.
+
+---
+
+## 7. Seguridad recomendada (Cloudflare Access + Cabeceras HTTP)
+
+- **Cabeceras de seguridad:** [public/_headers](file:///c:/xampp/htdocs/Registro-noc/public/_headers) aplica `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin` y desactiva permisos innecesarios de navegador, además de `Cache-Control: no-cache` en `/` y `/index.html`.
+- **Proteger el acceso del NOC (gratis hasta 50 usuarios):**
+  1. En el panel de Cloudflare ve a **Zero Trust → Access → Applications → Add an application → Self-hosted**.
+  2. Configura el dominio `registro-noc.<tu-subdominio>.workers.dev`.
+  3. Crea una política **Allow** con **Emails** o **Emails ending in** autorizando solo al equipo del NOC.
+  4. Si solo accederán desde la misma URL, puedes restringir `CORS_ALLOWED_ORIGINS` en [cloudflare.config.ts](file:///c:/xampp/htdocs/Registro-noc/cloudflare.config.ts) al dominio exacto de producción en lugar de `*`.
+
+---
+
+## 8. Monitoreo de cuota gratuita
+
+- **Workers Free:** 100,000 peticiones/día (1 petición cada 8 s por pestaña abierta equivale a ~450 req/hora por analista).
+- **D1 Free:** 5 millones de lecturas/día y 100,000 escrituras/día.
+- Si aumenta mucho el número de analistas simultáneos, puedes subir `POLL_INTERVAL_MS` en [js/config.js](file:///c:/xampp/htdocs/Registro-noc/js/config.js) de `8000` (8 s) a `15000` o `30000` ms para reducir el consumo a la mitad o cuarta parte.
