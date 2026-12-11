@@ -196,7 +196,7 @@ export function initTicketView() {
     renderTicketTable();
   });
 
-  $('tPeriod').addEventListener('change', (event) => {
+  $('tPeriod')?.addEventListener('change', (event) => {
     ticketPeriod = event.target.value || '';
     ticketLimit = TICKET_PAGE_STEP;
     renderTicketTable();

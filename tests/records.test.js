@@ -501,6 +501,12 @@ describe('records domain logic', () => {
       ['EV-A-0000003', 'EV-I-0000002']
     );
 
+    const novByPeriod = prepareTicketEvents(events, { period: '2026-11', nowDate: now });
+    assert.deepEqual(
+      novByPeriod.map((e) => e.id),
+      ['EV-I-0000001']
+    );
+
     const queried = prepareTicketEvents(events, { query: 'bluesky', status: 'ACTUALIZACION', nowDate: now });
     assert.deepEqual(
       queried.map((e) => e.id),
@@ -933,10 +939,6 @@ describe('records domain logic', () => {
     );
     assert.deepEqual(
       prepareTicketEvents(events, { month: '2026-11' }).map((e) => e.id),
-      ['EV-I-0000001']
-    );
-    assert.deepEqual(
-      prepareTicketEvents(events, { period: '2026-11' }).map((e) => e.id),
       ['EV-I-0000001']
     );
     assert.equal(prepareTicketEvents(events, { month: '' }).length, 2);

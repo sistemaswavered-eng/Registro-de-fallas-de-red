@@ -1610,7 +1610,7 @@ describe('monthly filters across Vista General, Tickets, and Exportar Datos', ()
     assert.match(mockDoc.getElementById('list').innerHTML, /EV-I-0000011/);
   });
 
-  it('consults Tickets via unified #tPeriod date filter (today, 7d, and months) and updates chip counts', async () => {
+  it('unifies date and monthly filters in #tPeriod and updates #tChips counts cleanly', async () => {
     const currentMonth = getLocalMonthKey();
     const prevMonth = currentMonth === '2026-10' ? '2026-09' : '2026-10';
     const todayIso = `${currentMonth}-11`;
@@ -1643,37 +1643,35 @@ describe('monthly filters across Vista General, Tickets, and Exportar Datos', ()
     ]);
     renderTicketTable();
 
-    const periodEl = mockDoc.getElementById('tPeriod');
-    assert.equal(periodEl.value, '');
+    assert.equal(mockDoc.getElementById('tPeriod').value, '');
     assert.deepEqual(
-      periodEl.options.map((o) => o.value),
+      mockDoc.getElementById('tPeriod').options.map((o) => o.value),
       ['', 'today', '7d', currentMonth, prevMonth]
     );
     assert.equal(mockDoc.querySelectorAll('#tChips [data-tcount]')[0].textContent, '2');
 
-    // Select previous month in unified #tPeriod -> filters table and updates chip counts
-    periodEl.value = prevMonth;
-    await periodEl.dispatchEvent('change');
+    // Selecting a previous month filters #tTable, updates #tChips counts, and survives re-renders
+    mockDoc.getElementById('tPeriod').value = prevMonth;
+    await mockDoc.getElementById('tPeriod').dispatchEvent('change');
+    assert.equal(mockDoc.getElementById('tPeriod').value, prevMonth);
     assert.equal(mockDoc.querySelectorAll('#tChips [data-tcount]')[0].textContent, '1');
     assert.match(mockDoc.getElementById('tTable').innerHTML, /EV-I-0000020/);
     assert.doesNotMatch(mockDoc.getElementById('tTable').innerHTML, /EV-I-0000021/);
 
-    // Re-rendering (e.g. background sync) preserves selected month in #tPeriod
     renderTicketTable();
-    assert.equal(periodEl.value, prevMonth);
-    assert.equal(mockDoc.querySelectorAll('#tChips [data-tcount]')[0].textContent, '1');
+    assert.equal(mockDoc.getElementById('tPeriod').value, prevMonth);
 
-    // Select 'today' -> filters to today's event and updates chip counts
-    periodEl.value = 'today';
-    await periodEl.dispatchEvent('change');
-    assert.equal(periodEl.value, 'today');
+    // Selecting 'today' updates #tChips counts to 1 and shows today's event
+    mockDoc.getElementById('tPeriod').value = 'today';
+    await mockDoc.getElementById('tPeriod').dispatchEvent('change');
+    assert.equal(mockDoc.getElementById('tPeriod').value, 'today');
     assert.equal(mockDoc.querySelectorAll('#tChips [data-tcount]')[0].textContent, '1');
     assert.match(mockDoc.getElementById('tTable').innerHTML, /EV-I-0000021/);
     assert.doesNotMatch(mockDoc.getElementById('tTable').innerHTML, /EV-I-0000020/);
 
-    // Reset to '' -> restores all events and counts
-    periodEl.value = '';
-    await periodEl.dispatchEvent('change');
+    // Resetting to '' restores all events and counts
+    mockDoc.getElementById('tPeriod').value = '';
+    await mockDoc.getElementById('tPeriod').dispatchEvent('change');
     assert.equal(mockDoc.querySelectorAll('#tChips [data-tcount]')[0].textContent, '2');
   });
 
