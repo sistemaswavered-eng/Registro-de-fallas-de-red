@@ -17,6 +17,7 @@ const CATALOG_META = {
     singular: 'analista',
     fieldLabel: 'Nombre',
     placeholder: 'Nombre del nuevo analista...',
+    searchPlaceholder: 'Buscar analista...',
     maxLength: 100,
   },
   equipos: {
@@ -26,6 +27,7 @@ const CATALOG_META = {
     singular: 'equipo',
     fieldLabel: 'Descripción',
     placeholder: 'Descripción del nuevo equipo HUB / OLT...',
+    searchPlaceholder: 'Buscar equipo HUB / OLT...',
     maxLength: 150,
   },
   'tipos-falla': {
@@ -35,6 +37,7 @@ const CATALOG_META = {
     singular: 'tipo de falla',
     fieldLabel: 'Descripción',
     placeholder: 'Descripción del nuevo tipo de falla...',
+    searchPlaceholder: 'Buscar tipo de falla...',
     maxLength: 100,
   },
 };
@@ -42,6 +45,8 @@ const CATALOG_META = {
 let activeTab = 'analistas';
 let editingContext = null;
 let onCatalogMutatedCallback = null;
+let onOpenAddPageCallback = null;
+let onCloseAddPageCallback = null;
 let isCreating = false;
 let isSavingEdit = false;
 let isDeleting = false;
@@ -96,10 +101,9 @@ export function renderGestionView() {
     subtitleEl.textContent = `${allItems.length} ${allItems.length === 1 ? 'elemento registrado' : 'elementos registrados'}`;
   }
 
-  const newInput = $('gNewValue');
-  if (newInput) {
-    newInput.placeholder = meta.placeholder;
-    newInput.maxLength = meta.maxLength;
+  const searchInput = $('gSearch');
+  if (searchInput) {
+    searchInput.placeholder = meta.searchPlaceholder;
   }
 
   const listEl = $('gList');
@@ -200,6 +204,47 @@ export function openGestionEditModal(resource, id) {
   return true;
 }
 
+function syncGestionNewForm(resource = activeTab) {
+  const meta = getMeta(resource);
+  const titleEl = $('gNewPageTitle');
+  if (titleEl) {
+    titleEl.textContent = `Agregar ${meta.singular}`;
+  }
+  const subtitleEl = $('gNewPageSubtitle');
+  if (subtitleEl) {
+    subtitleEl.textContent = `Catálogo: ${meta.title}`;
+  }
+  const labelEl = $('gNewLabel');
+  if (labelEl) {
+    labelEl.textContent = meta.fieldLabel;
+  }
+  const valueEl = $('gNewValue');
+  if (valueEl) {
+    valueEl.placeholder = meta.placeholder;
+    valueEl.maxLength = meta.maxLength;
+  }
+  const submitEl = $('gNewSubmitLabel');
+  if (submitEl) {
+    submitEl.textContent = `GUARDAR ${meta.singular.toUpperCase()}`;
+  }
+}
+
+export function prepareGestionNewPage(resource = activeTab) {
+  const targetResource = CATALOG_META[resource] ? resource : activeTab;
+  const typeEl = $('gNewType');
+  if (typeEl) {
+    typeEl.value = targetResource;
+  }
+  const valueEl = $('gNewValue');
+  if (valueEl) {
+    valueEl.value = '';
+  }
+  syncGestionNewForm(targetResource);
+  if (typeof valueEl?.focus === 'function') {
+    valueEl.focus();
+  }
+}
+
 async function notifyMutation(shouldResyncRows) {
   if (typeof onCatalogMutatedCallback === 'function') {
     await onCatalogMutatedCallback({ shouldResyncRows });
@@ -210,9 +255,11 @@ async function notifyMutation(shouldResyncRows) {
 
 async function handleAddItem() {
   if (isCreating) return;
+  const typeVal = $('gNewType')?.value;
+  const selectedResource = CATALOG_META[typeVal] ? typeVal : activeTab;
   const inputEl = $('gNewValue');
   const rawValue = String(inputEl?.value ?? '').trim();
-  const meta = getMeta(activeTab);
+  const meta = getMeta(selectedResource);
 
   if (!rawValue) {
     showToast(`Ingresa ${meta.field === 'nombre' ? 'un nombre' : 'una descripción'}`, 'alert-triangle');
@@ -220,22 +267,26 @@ async function handleAddItem() {
     return;
   }
 
-  const addBtn = $('btnGestionAdd');
+  const saveBtn = $('btnGestionSaveNew');
   isCreating = true;
-  if (addBtn) addBtn.disabled = true;
+  if (saveBtn) saveBtn.disabled = true;
 
   try {
-    await createCatalogItem(store.apiBaseUrl, activeTab, {
+    await createCatalogItem(store.apiBaseUrl, selectedResource, {
       [meta.field]: rawValue,
     });
     if (inputEl) inputEl.value = '';
+    activeTab = selectedResource;
     showToast(`${meta.singular.charAt(0).toUpperCase() + meta.singular.slice(1)} agregado`, 'check-circle');
     await notifyMutation(false);
+    if (typeof onCloseAddPageCallback === 'function') {
+      onCloseAddPageCallback(selectedResource);
+    }
   } catch (err) {
     showToast(err?.message || `Error al agregar ${meta.singular}`, 'alert-triangle');
   } finally {
     isCreating = false;
-    if (addBtn) addBtn.disabled = false;
+    if (saveBtn) saveBtn.disabled = false;
   }
 }
 
@@ -301,10 +352,16 @@ async function handleDeleteItem(resource, id) {
   }
 }
 
-export function initGestionView({ onCatalogMutated } = {}) {
+export function initGestionView({
+  onCatalogMutated,
+  onOpenAddPage,
+  onCloseAddPage,
+} = {}) {
   activeTab = 'analistas';
   editingContext = null;
   onCatalogMutatedCallback = typeof onCatalogMutated === 'function' ? onCatalogMutated : null;
+  onOpenAddPageCallback = typeof onOpenAddPage === 'function' ? onOpenAddPage : null;
+  onCloseAddPageCallback = typeof onCloseAddPage === 'function' ? onCloseAddPage : null;
 
   $('gTabs')?.addEventListener('click', (event) => {
     const btn = event.target?.closest?.('[data-g-tab]');
@@ -321,12 +378,31 @@ export function initGestionView({ onCatalogMutated } = {}) {
     renderGestionView();
   });
 
-  $('btnGestionAdd')?.addEventListener('click', () => handleAddItem());
+  $('btnGestionAdd')?.addEventListener('click', () => {
+    prepareGestionNewPage(activeTab);
+    onOpenAddPageCallback?.(activeTab);
+  });
+
+  $('gNewType')?.addEventListener('change', (event) => {
+    const nextResource = event.target?.value;
+    if (CATALOG_META[nextResource]) {
+      syncGestionNewForm(nextResource);
+    }
+  });
+
+  $('btnGestionSaveNew')?.addEventListener('click', () => handleAddItem());
   $('gNewValue')?.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
       event.preventDefault();
       return handleAddItem();
     }
+  });
+
+  $('btnGestionBack')?.addEventListener('click', () => {
+    onCloseAddPageCallback?.(activeTab);
+  });
+  $('btnGestionCancelNew')?.addEventListener('click', () => {
+    onCloseAddPageCallback?.(activeTab);
   });
 
   $('gList')?.addEventListener('click', (event) => {

@@ -62,6 +62,14 @@
   margin-bottom: 18px;
 }
 
+.page-header--split {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .hero-title {
   font-size: 22px;
   font-weight: 700;
@@ -1368,7 +1376,7 @@ summary {
 }
 
 /* Gestión de catálogos */
-.gestion-add-bar {
+.gestion-search-bar {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1377,12 +1385,12 @@ summary {
   background: var(--bg-elevated);
 }
 
-.gestion-add-bar input {
+.gestion-search-bar .search-field {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.gestion-add-bar .btn {
+.gestion-search-bar .btn {
   flex: 0 0 auto;
   white-space: nowrap;
 }
@@ -1519,12 +1527,12 @@ summary {
     width: 100%;
   }
 
-  .gestion-add-bar {
+  .gestion-search-bar {
     flex-wrap: wrap;
     padding: 14px 18px;
   }
 
-  .gestion-add-bar .btn {
+  .gestion-search-bar .btn {
     width: 100%;
   }
 }

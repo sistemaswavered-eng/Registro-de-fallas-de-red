@@ -635,16 +635,13 @@
               <h2 class="panel-title" id="gSectionTitle">Analistas</h2>
               <p class="panel-subtitle" id="gSectionSubtitle">0 elementos registrados</p>
             </div>
-            <div class="panel-toolbar-actions">
-              <div class="search-field">
-                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-                <input id="gSearch" class="search-bar" placeholder="Buscar en catálogo..." autocomplete="off">
-              </div>
-            </div>
           </div>
 
-          <div class="gestion-add-bar">
-            <input id="gNewValue" autocomplete="off" maxlength="100" placeholder="Nombre del nuevo analista...">
+          <div class="gestion-search-bar">
+            <div class="search-field search-field--full">
+              <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+              <input id="gSearch" class="search-bar" placeholder="Buscar analista..." autocomplete="off">
+            </div>
             <button type="button" class="btn btn-compact" id="btnGestionAdd">
               <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-plus"></use></svg>
               <span>Agregar</span>
@@ -652,6 +649,42 @@
           </div>
 
           <div id="gList"></div>
+        </div>
+      </section>
+
+      <section class="page" id="pGestionNew">
+        <div class="page-header page-header--split">
+          <div>
+            <h1 class="hero-title" id="gNewPageTitle">Agregar analista</h1>
+            <p class="panel-subtitle" id="gNewPageSubtitle">Catálogo: Analistas</p>
+          </div>
+          <button type="button" class="btn ghost btn-compact" id="btnGestionBack">
+            <span>Volver a Gestión</span>
+          </button>
+        </div>
+
+        <div class="panel-card panel-card--padded">
+          <div class="form-grid">
+            <div class="col-span-full">
+              <label for="gNewType">CATÁLOGO <span class="required-mark">*</span></label>
+              <select id="gNewType">
+                <option value="analistas">Analistas</option>
+                <option value="equipos">Equipos (HUB / OLT)</option>
+                <option value="tipos-falla">Tipos de fallas</option>
+              </select>
+            </div>
+            <div class="col-span-full">
+              <label for="gNewValue" id="gNewLabel">Nombre <span class="required-mark">*</span></label>
+              <input id="gNewValue" autocomplete="off" maxlength="100" placeholder="Nombre del nuevo analista...">
+            </div>
+          </div>
+          <div class="acts">
+            <button type="button" class="btn wa big" id="btnGestionSaveNew">
+              <svg class="icon" aria-hidden="true"><use href="#icon-check-circle"></use></svg>
+              <span id="gNewSubmitLabel">GUARDAR ANALISTA</span>
+            </button>
+            <button type="button" class="btn ghost big" id="btnGestionCancelNew">Cancelar</button>
+          </div>
         </div>
       </section>
     </main>

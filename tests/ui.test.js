@@ -386,6 +386,7 @@ function createMockDocument() {
     ['pCierre', 'section'],
     ['pExport', 'section'],
     ['pGestion', 'section'],
+    ['pGestionNew', 'section'],
     ['banner', 'div'],
     ['live', 'span'],
     ['liveTxt', 'span'],
@@ -483,9 +484,17 @@ function createMockDocument() {
     ['gSectionTitle', 'h2'],
     ['gSectionSubtitle', 'p'],
     ['gSearch', 'input'],
-    ['gNewValue', 'input'],
     ['btnGestionAdd', 'button'],
     ['gList', 'div'],
+    ['gNewPageTitle', 'h1'],
+    ['gNewPageSubtitle', 'p'],
+    ['btnGestionBack', 'button'],
+    ['gNewType', 'select'],
+    ['gNewLabel', 'label'],
+    ['gNewValue', 'input'],
+    ['btnGestionSaveNew', 'button'],
+    ['gNewSubmitLabel', 'span'],
+    ['btnGestionCancelNew', 'button'],
     ['gestionModal', 'div'],
     ['gmTitle', 'h3'],
     ['gmBase', 'div'],
@@ -501,10 +510,15 @@ function createMockDocument() {
     register(id, tag);
   }
 
-  for (const id of ['pLive', 'pNew', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+  for (const id of ['pLive', 'pNew', 'pTicket', 'pCierre', 'pExport', 'pGestion', 'pGestionNew']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
+
+  const gNewTypeEl = elements.get('gNewType');
+  addOption(gNewTypeEl, 'analistas', 'Analistas', true);
+  addOption(gNewTypeEl, 'equipos', 'Equipos (HUB / OLT)');
+  addOption(gNewTypeEl, 'tipos-falla', 'Tipos de fallas');
 
   const gTabsEl = elements.get('gTabs');
   for (const key of ['analistas', 'equipos', 'tipos-falla']) {
@@ -674,6 +688,7 @@ const {
   getActiveGestionTab,
   initGestionView,
   openGestionEditModal,
+  prepareGestionNewPage,
   renderGestionView,
 } = await import('../js/ui/gestionView.js');
 const { bootstrap, loadCatalogsFromApi, sync } = await import('../js/main.js');
@@ -704,6 +719,9 @@ function resetTestEnv() {
   store.selCorr = null;
   intervalCalls.length = 0;
   globalThis.confirm = () => true;
+  globalThis.fetch = async (url) => {
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
 }
 
 describe('index.html MySQL UI integration', () => {
@@ -1395,7 +1413,7 @@ describe('gestionView catalog management CRUD', () => {
     assert.equal(mockDoc.querySelectorAll('#gList .gestion-row').length, 3);
   });
 
-  it('creates, edits via modal, and deletes catalog items while invoking onCatalogMutated', async () => {
+  it('opens dedicated add page from #btnGestionAdd, creates items, edits via modal, and deletes catalog items', async () => {
     setCatalogs({
       analistas: [{ id: 1, nombre: 'David Moro' }],
       equipos: [{ id: 10, descripcion: 'HUB-CARUPANO' }],
@@ -1403,29 +1421,56 @@ describe('gestionView catalog management CRUD', () => {
     });
 
     const mutations = [];
+    let openAddCalls = 0;
+    let closeAddCalls = 0;
     initGestionView({
       onCatalogMutated: async (opts) => {
         mutations.push(opts);
         renderGestionView();
       },
+      onOpenAddPage: () => {
+        openAddCalls += 1;
+      },
+      onCloseAddPage: () => {
+        closeAddCalls += 1;
+      },
     });
 
-    // Empty input blocks creation with toast
-    mockDoc.getElementById('gNewValue').value = '   ';
+    // Clicking Agregar prepares #pGestionNew for active tab ('analistas') and opens add page
+    mockDoc.getElementById('gNewValue').value = 'Borrador viejo';
     await mockDoc.getElementById('btnGestionAdd').click();
-    assert.match(mockDoc.getElementById('toast').innerHTML, /Ingresa un nombre/);
+    assert.equal(openAddCalls, 1);
+    assert.equal(mockDoc.getElementById('gNewType').value, 'analistas');
+    assert.equal(mockDoc.getElementById('gNewPageTitle').textContent, 'Agregar analista');
+    assert.equal(mockDoc.getElementById('gNewValue').value, '');
 
-    // Create analista (POST /catalogs/analistas)
+    // Empty input blocks creation with toast and keeps user on add page
+    mockDoc.getElementById('gNewValue').value = '   ';
+    await mockDoc.getElementById('btnGestionSaveNew').click();
+    assert.match(mockDoc.getElementById('toast').innerHTML, /Ingresa un nombre/);
+    assert.equal(closeAddCalls, 0);
+
+    // Create analista (POST /catalogs/analistas) from dedicated add page
     const calls = [];
     globalThis.fetch = async (url, opts) => {
       calls.push({ url, opts, body: opts.body ? JSON.parse(opts.body) : null });
-      if (opts.method === 'POST') {
+      if (opts.method === 'POST' && url.endsWith('/analistas')) {
         return {
           ok: true,
           status: 201,
           json: async () => ({
             ok: true,
             data: { id: 2, nombre: 'Lucía Silva', nivel: null },
+          }),
+        };
+      }
+      if (opts.method === 'POST' && url.endsWith('/equipos')) {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            ok: true,
+            data: { id: 11, descripcion: 'HUB-NUEVO-SUR' },
           }),
         };
       }
@@ -1450,14 +1495,41 @@ describe('gestionView catalog management CRUD', () => {
     };
 
     mockDoc.getElementById('gNewValue').value = 'Lucía Silva';
-    await mockDoc.getElementById('btnGestionAdd').click();
+    await mockDoc.getElementById('btnGestionSaveNew').click();
     assert.equal(calls[0].url, 'api/catalogs/analistas');
     assert.equal(calls[0].opts.method, 'POST');
     assert.deepEqual(calls[0].body, { nombre: 'Lucía Silva' });
     assert.equal(mockDoc.getElementById('gNewValue').value, '');
     assert.deepEqual(mutations[0], { shouldResyncRows: false });
+    assert.equal(closeAddCalls, 1);
 
-    // Switch to equipos and edit via modal
+    // Reopen add page, switch #gNewType to 'equipos' before saving -> uses { descripcion }, maxLength 150, updates activeTab
+    await mockDoc.getElementById('btnGestionAdd').click();
+    assert.equal(openAddCalls, 2);
+    mockDoc.getElementById('gNewType').value = 'equipos';
+    await mockDoc.getElementById('gNewType').dispatchEvent('change');
+    assert.equal(mockDoc.getElementById('gNewPageTitle').textContent, 'Agregar equipo');
+    assert.equal(mockDoc.getElementById('gNewLabel').textContent, 'Descripción');
+    assert.equal(mockDoc.getElementById('gNewValue').maxLength, 150);
+
+    mockDoc.getElementById('gNewValue').value = 'HUB-NUEVO-SUR';
+    await mockDoc.getElementById('btnGestionSaveNew').click();
+    assert.equal(calls[1].url, 'api/catalogs/equipos');
+    assert.deepEqual(calls[1].body, { descripcion: 'HUB-NUEVO-SUR' });
+    assert.equal(getActiveGestionTab(), 'equipos');
+    assert.equal(closeAddCalls, 2);
+
+    // Cancel and Back buttons invoke onCloseAddPage, and reopening resets #gNewValue
+    prepareGestionNewPage('analistas');
+    mockDoc.getElementById('gNewValue').value = 'Sin guardar';
+    await mockDoc.getElementById('btnGestionCancelNew').click();
+    assert.equal(closeAddCalls, 3);
+    await mockDoc.getElementById('btnGestionBack').click();
+    assert.equal(closeAddCalls, 4);
+    await mockDoc.getElementById('btnGestionAdd').click();
+    assert.equal(mockDoc.getElementById('gNewValue').value, '');
+
+    // Edit via modal on equipos
     const equiposTab = mockDoc.querySelectorAll('#gTabs [data-g-tab]')[1];
     await mockDoc.getElementById('gTabs').dispatchEvent({ type: 'click', target: equiposTab });
     const editBtn = mockDoc.querySelectorAll('#gList [data-gestion-edit]')[0];
@@ -1469,17 +1541,17 @@ describe('gestionView catalog management CRUD', () => {
     // Unchanged value closes modal without API call
     await mockDoc.getElementById('btnGuardarGestion').click();
     assert.equal(mockDoc.getElementById('gestionModal').classList.contains('show'), false);
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
 
     // Changed value submits PUT /catalogs/equipos/10
     openGestionEditModal('equipos', 10);
     mockDoc.getElementById('gmValue').value = 'HUB-CARUPANO-NORTE';
     await mockDoc.getElementById('btnGuardarGestion').click();
-    assert.equal(calls[1].url, 'api/catalogs/equipos/10');
-    assert.equal(calls[1].opts.method, 'PUT');
-    assert.deepEqual(calls[1].body, { descripcion: 'HUB-CARUPANO-NORTE' });
+    assert.equal(calls[2].url, 'api/catalogs/equipos/10');
+    assert.equal(calls[2].opts.method, 'PUT');
+    assert.deepEqual(calls[2].body, { descripcion: 'HUB-CARUPANO-NORTE' });
     assert.equal(mockDoc.getElementById('gestionModal').classList.contains('show'), false);
-    assert.deepEqual(mutations[1], { shouldResyncRows: true });
+    assert.deepEqual(mutations[2], { shouldResyncRows: true });
 
     // Switch to tipos-falla, test cancel delete and confirm delete
     const tiposTab = mockDoc.querySelectorAll('#gTabs [data-g-tab]')[2];
@@ -1488,25 +1560,31 @@ describe('gestionView catalog management CRUD', () => {
 
     globalThis.confirm = () => false;
     await mockDoc.getElementById('gList').dispatchEvent({ type: 'click', target: delBtn });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
 
     globalThis.confirm = () => true;
     await mockDoc.getElementById('gList').dispatchEvent({ type: 'click', target: delBtn });
-    assert.equal(calls[2].url, 'api/catalogs/tipos-falla/20');
-    assert.equal(calls[2].opts.method, 'DELETE');
-    assert.deepEqual(mutations[2], { shouldResyncRows: true });
+    assert.equal(calls[3].url, 'api/catalogs/tipos-falla/20');
+    assert.equal(calls[3].opts.method, 'DELETE');
+    assert.deepEqual(mutations[3], { shouldResyncRows: true });
 
     closeGestionModal();
   });
 
-  it('shows server error toast on 409 duplicate or 400 validation error', async () => {
+  it('shows server error toast on 409 duplicate or 400 validation error and stays on add page', async () => {
     setCatalogs({
       analistas: [{ id: 1, nombre: 'David Moro' }],
       equipos: [],
       tiposFalla: [],
     });
 
-    initGestionView();
+    let closeAddCalls = 0;
+    initGestionView({
+      onCloseAddPage: () => {
+        closeAddCalls += 1;
+      },
+    });
+    prepareGestionNewPage('analistas');
 
     globalThis.fetch = async () => ({
       ok: false,
@@ -1519,12 +1597,13 @@ describe('gestionView catalog management CRUD', () => {
     });
 
     mockDoc.getElementById('gNewValue').value = 'David Moro';
-    await mockDoc.getElementById('btnGestionAdd').click();
+    await mockDoc.getElementById('btnGestionSaveNew').click();
     assert.match(
       mockDoc.getElementById('toast').innerHTML,
       /Ya existe un analista con ese nombre/
     );
     assert.equal(mockDoc.getElementById('gNewValue').value, 'David Moro');
+    assert.equal(closeAddCalls, 0);
   });
 });
 
