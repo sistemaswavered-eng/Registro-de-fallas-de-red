@@ -15,6 +15,11 @@ import {
   isDateGroupExpanded,
   filterTicketEvents,
   prepareTicketEvents,
+  getLocalMonthKey,
+  extractRecordMonthKey,
+  formatMonthLabel,
+  getAvailableMonths,
+  filterRecordsByMonth,
   getCierreCandidateEvents,
   normalizeTimeString,
   validateRequiredEventFields,
@@ -852,5 +857,84 @@ describe('records domain logic', () => {
       calculateDuration('2026-12-07', '10:00', '09:00', '2026-12-06'),
       ''
     );
+  });
+
+  it('computes local YYYY-MM keys and Spanish month labels deterministically', () => {
+    assert.equal(getLocalMonthKey(new Date('2026-12-11T09:00:00')), '2026-12');
+    assert.equal(getLocalMonthKey(new Date('2026-01-05T09:00:00')), '2026-01');
+    assert.equal(formatMonthLabel('2026-12'), 'Diciembre 2026');
+    assert.equal(formatMonthLabel('2026-01'), 'Enero 2026');
+    assert.equal(formatMonthLabel('bad'), 'bad');
+    assert.equal(formatMonthLabel(''), '');
+  });
+
+  it('extracts record month key from fecha, DD/MM/YYYY, timestamp fallback, or fechaFinal', () => {
+    // Cross-month event: started 2026-11-30, finalized 2026-12-01 -> stays in 2026-11
+    assert.equal(
+      extractRecordMonthKey({
+        fecha: '2026-11-30',
+        timestamp: '2026-12-01T01:10:00-04:00',
+        fechaFinal: '2026-12-01',
+      }),
+      '2026-11'
+    );
+    // Strict DD/MM/YYYY format (used by Cierre de jornada)
+    assert.equal(extractRecordMonthKey({ fecha: '05/11/2026' }), '2026-11');
+    // Fallback to timestamp when fecha is missing
+    assert.equal(
+      extractRecordMonthKey({ fecha: '', timestamp: '2026-10-15T12:00:00-04:00' }),
+      '2026-10'
+    );
+    // Fallback to fechaFinal
+    assert.equal(extractRecordMonthKey({ fechaFinal: '2026-09-20' }), '2026-09');
+    // Malformed dates return ''
+    assert.equal(extractRecordMonthKey({ fecha: 'invalid', timestamp: 'not-a-date' }), '');
+  });
+
+  it('collects available months sorted descending and includes current month even when empty', () => {
+    const now = new Date('2026-12-11T09:00:00');
+    assert.deepEqual(getAvailableMonths([], { nowDate: now }), ['2026-12']);
+    assert.deepEqual(getAvailableMonths([], { nowDate: now, includeCurrentMonth: false }), []);
+
+    const months = getAvailableMonths(
+      [
+        { fecha: '2026-09-04' },
+        { fecha: '2026-11-28' },
+        { fecha: '2026-11-02' },
+        { fecha: 'invalid' },
+      ],
+      { nowDate: now }
+    );
+    assert.deepEqual(months, ['2026-12', '2026-11', '2026-09']);
+  });
+
+  it('filters records and ticket events by month key', () => {
+    const events = [
+      {
+        id: 'EV-I-0000001',
+        corr: '0000001',
+        estado: 'FINALIZACION',
+        fecha: '2026-11-20',
+        timestamp: '2026-11-20T10:00:00',
+      },
+      {
+        id: 'EV-I-0000002',
+        corr: '0000002',
+        estado: 'INICIO',
+        fecha: '2026-12-05',
+        timestamp: '2026-12-05T08:00:00',
+      },
+    ];
+
+    assert.equal(filterRecordsByMonth(events, '').length, 2);
+    assert.deepEqual(
+      filterRecordsByMonth(events, '2026-11').map((e) => e.id),
+      ['EV-I-0000001']
+    );
+    assert.deepEqual(
+      prepareTicketEvents(events, { month: '2026-11' }).map((e) => e.id),
+      ['EV-I-0000001']
+    );
+    assert.equal(prepareTicketEvents(events, { month: '' }).length, 2);
   });
 });

@@ -192,5 +192,76 @@ describe('export domain logic', () => {
       buildExportFilename('all', 'json', date),
       'noc-wave-fallas-historial-2026-12-07.json'
     );
+    assert.equal(
+      buildExportFilename('consolidated', 'csv', date, '2026-11'),
+      'noc-wave-fallas-consolidado-2026-11.csv'
+    );
+    assert.equal(
+      buildExportFilename('all', 'json', date, ''),
+      'noc-wave-fallas-historial-2026-12-07.json'
+    );
+  });
+
+  it('filters export records by month across both consolidated and all scopes', () => {
+    const novRow = {
+      id: 'EV-I-0000010',
+      estado: 'INICIO',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      fecha: '2026-11-18',
+      timestamp: '2026-11-18T10:00:00.000Z',
+    };
+    const decRowTimestampOnly = {
+      id: 'EV-I-0000011',
+      estado: 'INICIO',
+      tipoFalla: 'Afectación OLT',
+      olt: 'OLT6-ZONA1',
+      timestamp: '2026-12-07T10:00:00.000Z',
+    };
+    const novFinalRow = {
+      id: 'EV-F-0000012',
+      estado: 'FINALIZACION',
+      tipoFalla: 'Problemas en NAP',
+      olt: 'OLT1-R3-ZONA1',
+      fecha: '2026-11-25',
+      timestamp: '2026-11-25T15:00:00.000Z',
+    };
+
+    const allRows = [novRow, decRowTimestampOnly, novFinalRow];
+    const novAll = filterExportRecords({
+      rows: allRows,
+      consolidated: [novRow, decRowTimestampOnly],
+      scope: 'all',
+      status: '',
+      month: '2026-11',
+    });
+    assert.deepEqual(
+      novAll.map((r) => r.id),
+      ['EV-F-0000012', 'EV-I-0000010']
+    );
+
+    const novActiveConsolidated = filterExportRecords({
+      rows: allRows,
+      consolidated: [novRow, decRowTimestampOnly, novFinalRow],
+      scope: 'consolidated',
+      status: 'ACTIVOS',
+      month: '2026-11',
+    });
+    assert.deepEqual(
+      novActiveConsolidated.map((r) => r.id),
+      ['EV-I-0000010']
+    );
+
+    const decFiltered = filterExportRecords({
+      rows: allRows,
+      consolidated: allRows,
+      scope: 'consolidated',
+      status: '',
+      month: '2026-12',
+    });
+    assert.deepEqual(
+      decFiltered.map((r) => r.id),
+      ['EV-I-0000011']
+    );
   });
 });
