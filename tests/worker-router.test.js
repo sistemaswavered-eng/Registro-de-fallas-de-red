@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createD1Mock, createKvMock } from './helpers/d1Mock.js';
+import { HttpError } from '../worker/errors.js';
 import worker from '../worker/index.js';
 
 function makeRequest(urlPath, { method = 'GET', body, origin = 'https://noc.example' } = {}) {
@@ -241,5 +242,91 @@ describe('worker/router and worker/index integration', () => {
     } finally {
       close();
     }
+  });
+
+  it('handles GET /api/noc/ordenes independently of D1, supports refresh=1, 405, 503, and 502', async () => {
+    const calls = [];
+    const mockClient = {
+      async fetchAsignarImprimirOrdenes({ forceRefresh = false } = {}) {
+        calls.push({ forceRefresh });
+        return {
+          orders: [
+            {
+              idOrden: 'ORD1',
+              nroOrden: 'WM1001',
+              nroContrato: 'WM0001',
+              cliente: 'Abonado Demo',
+              statusOrden: 'CREADA',
+              tipoOrden: 'ORDEN DE SERVICIOS',
+              detalleTipoOrden: 'SOPORTE',
+              fechaOrden: '11/12/2026',
+              fechaCompromiso: '11/12/2026',
+              observacion: 'Demo obs',
+              franquicia: 'WAVE MGTA',
+              ciudad: 'PORLAMAR',
+              sector: 'CENTRO',
+              grupoTrabajo: '',
+              razon: '',
+              tiempoAtencion: '24 horas',
+              tiempoTranscurrido: '2 horas',
+              sla: 'warning',
+              slaLabel: 'Por vencer',
+              hasRejections: false,
+            },
+          ],
+          totalCount: 1,
+          returnedCount: 1,
+          truncated: false,
+          fetchedAt: '2026-12-11T18:00:00.000Z',
+          fromCache: false,
+        };
+      },
+    };
+
+    const envWithoutDb = {
+      CORS_ALLOWED_ORIGINS: '*',
+      SAE_CLIENT: mockClient,
+    };
+
+    const res = await worker.fetch(makeRequest('/api/noc/ordenes'), envWithoutDb);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.totalCount, 1);
+    assert.equal(body.returnedCount, 1);
+    assert.equal(body.truncated, false);
+    assert.equal(body.fromCache, false);
+    assert.equal(body.data.length, 1);
+    assert.equal(body.data[0].nroOrden, 'WM1001');
+    assert.deepEqual(calls[0], { forceRefresh: false });
+
+    const refreshRes = await worker.fetch(makeRequest('/api/noc/ordenes?refresh=1'), envWithoutDb);
+    assert.equal(refreshRes.status, 200);
+    assert.deepEqual(calls[1], { forceRefresh: true });
+
+    const postRes = await worker.fetch(
+      makeRequest('/api/noc/ordenes', { method: 'POST', body: {} }),
+      envWithoutDb
+    );
+    assert.equal(postRes.status, 405);
+    assert.equal((await postRes.json()).code, 'METHOD_NOT_ALLOWED');
+
+    const unconfiguredRes = await worker.fetch(
+      makeRequest('/api/noc/ordenes'),
+      { CORS_ALLOWED_ORIGINS: '*' }
+    );
+    assert.equal(unconfiguredRes.status, 503);
+    assert.equal((await unconfiguredRes.json()).code, 'SAE_NOT_CONFIGURED');
+
+    const contractErrorRes = await worker.fetch(makeRequest('/api/noc/ordenes'), {
+      CORS_ALLOWED_ORIGINS: '*',
+      SAE_CLIENT: {
+        async fetchAsignarImprimirOrdenes() {
+          throw new HttpError(502, 'SaePlus devolvió una respuesta inesperada', 'SAE_CONTRACT_ERROR');
+        },
+      },
+    });
+    assert.equal(contractErrorRes.status, 502);
+    assert.equal((await contractErrorRes.json()).code, 'SAE_CONTRACT_ERROR');
   });
 });

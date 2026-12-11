@@ -17,6 +17,7 @@ final class Router
         '/next-id' => ['GET'],
         '/registros' => ['GET', 'POST'],
         '/cierres' => ['GET', 'POST'],
+        '/noc/ordenes' => ['GET'],
     ];
 
     /**
@@ -188,9 +189,10 @@ final class Router
         string $path,
         array $query,
         ?array $body,
-        PDO $pdo,
+        ?PDO $pdo,
         array $config,
-        ?array $capabilities = null
+        ?array $capabilities = null,
+        ?callable $saeFetcher = null
     ): array {
         $httpMethod = strtoupper(trim($method));
         $routePath = self::trimTrailingSlash(self::normalizeSlashes($path));
@@ -228,12 +230,40 @@ final class Router
         $resolvedCapabilities = $capabilities;
         $getCapabilities = static function () use (&$resolvedCapabilities, $pdo): array {
             if ($resolvedCapabilities === null) {
+                if ($pdo === null) {
+                    throw new HttpException(500, 'Base de datos no disponible', 'DB_NOT_CONNECTED');
+                }
                 $resolvedCapabilities = SchemaInspector::inspect($pdo);
             }
             return $resolvedCapabilities;
         };
 
         try {
+            if ($routePath === '/noc/ordenes') {
+                $refreshStr = strtolower(CatalogRepository::readScalarString($query['refresh'] ?? null, 'refresh'));
+                $forceRefresh = $refreshStr === '1' || $refreshStr === 'true';
+                $result = $saeFetcher !== null
+                    ? $saeFetcher($config, $forceRefresh)
+                    : SaePlusClient::fetchAsignarImprimirOrdenes($config, $forceRefresh);
+
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $result['orders'] ?? [],
+                        'totalCount' => (int) ($result['totalCount'] ?? 0),
+                        'returnedCount' => (int) ($result['returnedCount'] ?? 0),
+                        'truncated' => (bool) ($result['truncated'] ?? false),
+                        'fetchedAt' => (string) ($result['fetchedAt'] ?? gmdate('c')),
+                        'fromCache' => (bool) ($result['fromCache'] ?? false),
+                    ],
+                ];
+            }
+
+            if ($pdo === null) {
+                throw new HttpException(500, 'Base de datos no disponible', 'DB_NOT_CONNECTED');
+            }
+
             if ($routePath === '/health') {
                 $pingStmt = $pdo->prepare('SELECT 1');
                 $pingStmt->execute();

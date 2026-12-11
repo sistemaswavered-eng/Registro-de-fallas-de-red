@@ -323,3 +323,26 @@ export async function deleteCatalogItem(
     deleted: body?.deleted !== false,
   };
 }
+
+/**
+ * Fetches read-only technical orders from SaePlus via GET /noc/ordenes.
+ */
+export async function fetchNocOrdenes(
+  apiBase,
+  { refresh = false } = {},
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/noc/ordenes', {
+    refresh: refresh ? '1' : undefined,
+    t: Date.now(),
+  });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return {
+    data: Array.isArray(body?.data) ? body.data : [],
+    totalCount: Number(body?.totalCount ?? 0),
+    returnedCount: Number(body?.returnedCount ?? (Array.isArray(body?.data) ? body.data.length : 0)),
+    truncated: Boolean(body?.truncated),
+    fetchedAt: String(body?.fetchedAt ?? ''),
+    fromCache: Boolean(body?.fromCache),
+  };
+}

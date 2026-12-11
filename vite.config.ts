@@ -26,6 +26,14 @@ function nocStaticCompatibilityPlugin() {
           source: fs.readFileSync(versionScriptPath, 'utf8'),
         });
       }
+      const soundPath = path.resolve(process.cwd(), 'audio', 'noc-notification.mp3');
+      if (fs.existsSync(soundPath)) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'audio/noc-notification.mp3',
+          source: fs.readFileSync(soundPath),
+        });
+      }
     },
   };
 }

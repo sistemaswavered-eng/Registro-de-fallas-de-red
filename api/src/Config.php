@@ -16,7 +16,11 @@ final class Config
      *   db_charset: string,
      *   timezone: string,
      *   cors_allowed_origins: array<int, string>,
-     *   cierres_json_path: string
+     *   cierres_json_path: string,
+     *   sae_base_url: string,
+     *   sae_empresa: string,
+     *   sae_user: string,
+     *   sae_password: string
      * }
      */
     public static function load(?string $localConfigPath = null): array
@@ -31,6 +35,10 @@ final class Config
             'timezone' => 'America/Caracas',
             'cors_allowed_origins' => ['*'],
             'cierres_json_path' => dirname(__DIR__) . '/data/cierres_jornada.json',
+            'sae_base_url' => 'https://fibextelecom.saeplus.com',
+            'sae_empresa' => 'wave',
+            'sae_user' => '',
+            'sae_password' => '',
         ];
 
         $configPath = $localConfigPath ?? dirname(__DIR__) . '/config.local.php';
@@ -46,6 +54,9 @@ final class Config
             'DB_NAME' => 'db_name',
             'DB_USER' => 'db_user',
             'APP_TIMEZONE' => 'timezone',
+            'SAE_BASE_URL' => 'sae_base_url',
+            'SAE_EMPRESA' => 'sae_empresa',
+            'SAE_USER' => 'sae_user',
         ];
         foreach ($envStringKeys as $envKey => $configKey) {
             $val = self::readEnv($envKey);
@@ -77,6 +88,11 @@ final class Config
             $config['cierres_json_path'] = trim($cierresJsonEnv);
         }
 
+        $saePassEnv = self::readEnv('SAE_PASSWORD');
+        if ($saePassEnv !== null) {
+            $config['sae_password'] = $saePassEnv;
+        }
+
         $config['db_host'] = (string) $config['db_host'];
         $config['db_port'] = (int) $config['db_port'];
         $config['db_name'] = (string) $config['db_name'];
@@ -86,6 +102,10 @@ final class Config
         $config['timezone'] = (string) $config['timezone'];
         $config['cors_allowed_origins'] = self::normalizeOrigins($config['cors_allowed_origins']);
         $config['cierres_json_path'] = trim((string) ($config['cierres_json_path'] ?? ''));
+        $config['sae_base_url'] = trim((string) ($config['sae_base_url'] ?? 'https://fibextelecom.saeplus.com'));
+        $config['sae_empresa'] = trim((string) ($config['sae_empresa'] ?? 'wave'));
+        $config['sae_user'] = trim((string) ($config['sae_user'] ?? ''));
+        $config['sae_password'] = (string) ($config['sae_password'] ?? '');
 
         return $config;
     }

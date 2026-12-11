@@ -27,6 +27,10 @@ export default defineConfig(({ mode }) => {
           ...(kvNamespaceId ? { id: kvNamespaceId } : {}),
         }),
         CORS_ALLOWED_ORIGINS: bindings.text('*'),
+        SAE_BASE_URL: bindings.text('https://fibextelecom.saeplus.com'),
+        SAE_EMPRESA: bindings.text('wave'),
+        SAE_USER: bindings.secret(),
+        SAE_PASSWORD: bindings.secret(),
       },
       observability: {
         enabled: true,

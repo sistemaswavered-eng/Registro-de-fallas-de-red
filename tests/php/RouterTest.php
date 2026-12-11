@@ -12,6 +12,7 @@ require_once $srcDir . '/CatalogRepository.php';
 require_once $srcDir . '/RegistroRepository.php';
 require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
+require_once $srcDir . '/SaePlusClient.php';
 require_once $srcDir . '/Router.php';
 
 /**
@@ -623,4 +624,73 @@ test('Router::dispatch persists and filters cierres via cierres_json_path even w
         @unlink($tmpJson);
         @unlink($tmpJson . '.lock');
     }
+});
+
+test('SaePlusClient::parseSlaFromColor and normalizeOrder sanitize and normalize orders', function (): void {
+    assertSame(['code' => 'ok', 'label' => 'Con tiempo'], SaePlusClient::parseSlaFromColor("<i style='color:#A9D86E;'></i>"));
+    assertSame(['code' => 'warning', 'label' => 'Por vencer'], SaePlusClient::parseSlaFromColor("<i style='color:#FCB322;'></i>"));
+    assertSame(['code' => 'danger', 'label' => 'Vencida'], SaePlusClient::parseSlaFromColor("<i style='color:#FF6C60;'></i>"));
+    assertSame(['code' => 'unknown', 'label' => 'Sin indicador'], SaePlusClient::parseSlaFromColor('<script>alert(1)</script>'));
+
+    $normalized = SaePlusClient::normalizeOrder([
+        'id_orden' => 'ORD_1',
+        'nro_orden' => ' WM1234 ',
+        'nro_contrato' => ' WM0009 ',
+        'cliente' => ' Abonado Demo ',
+        'status_orden' => 'CREADA',
+        'nombre_tipo_orden' => 'ORDEN DE SERVICIOS',
+        'nombre_det_orden' => 'SOPORTE',
+        'fecha_orden' => '11/12/2026',
+        'fecha_compromiso' => '11/12/2026',
+        'detalle_orden' => 'Sin señal',
+        'nombre_franq' => 'WAVE MGTA',
+        'nombre_ciudad' => 'PORLAMAR',
+        'nombre_sector' => 'CENTRO',
+        'nombre_grupo' => null,
+        'nombre_razon' => null,
+        'tiempo_atencion' => '24 horas',
+        'tiempo_transcurrido' => '4 horas',
+        'histrech' => 't',
+        'color' => "<i style='color:#FF6C60;'></i>",
+    ]);
+
+    assertSame('WM1234', $normalized['nroOrden']);
+    assertSame('danger', $normalized['sla']);
+    assertSame('Vencida', $normalized['slaLabel']);
+    assertSame(true, $normalized['hasRejections']);
+    assertSame('', $normalized['grupoTrabajo']);
+    assertSame(false, array_key_exists('color', $normalized));
+});
+
+test('Router::dispatch handles GET /noc/ordenes, 405, and 503 SAE_NOT_CONFIGURED', function (): void {
+    $pdo = routerTest_createBasePdo();
+    $caps = routerTest_baseCapabilities();
+    $config = routerTest_defaultConfig();
+
+    $receivedRefresh = null;
+    $mockFetcher = static function (array $cfg, bool $forceRefresh) use (&$receivedRefresh): array {
+        $receivedRefresh = $forceRefresh;
+        return [
+            'orders' => [['idOrden' => 'ORD1', 'nroOrden' => 'WM1001']],
+            'totalCount' => 1,
+            'returnedCount' => 1,
+            'truncated' => false,
+            'fetchedAt' => '2026-12-11T18:00:00+00:00',
+            'fromCache' => false,
+        ];
+    };
+
+    $okRes = Router::dispatch('GET', '/noc/ordenes', ['refresh' => '1'], null, $pdo, $config, $caps, $mockFetcher);
+    assertSame(200, $okRes['status']);
+    assertSame(true, $okRes['body']['ok']);
+    assertSame(true, $receivedRefresh);
+    assertSame('WM1001', $okRes['body']['data'][0]['nroOrden']);
+
+    $methodRes = Router::dispatch('POST', '/noc/ordenes', [], [], $pdo, $config, $caps, $mockFetcher);
+    assertSame(405, $methodRes['status']);
+    assertSame('METHOD_NOT_ALLOWED', $methodRes['body']['code']);
+
+    $missingRes = Router::dispatch('GET', '/noc/ordenes', [], null, $pdo, $config, $caps);
+    assertSame(503, $missingRes['status']);
+    assertSame('SAE_NOT_CONFIGURED', $missingRes['body']['code']);
 });

@@ -10,9 +10,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=46">
-  <link rel="stylesheet" href="css/layout.css?v=46">
-  <link rel="stylesheet" href="css/components.css?v=46">
+  <link rel="stylesheet" href="css/variables.css?v=49">
+  <link rel="stylesheet" href="css/layout.css?v=49">
+  <link rel="stylesheet" href="css/components.css?v=49">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -162,6 +162,11 @@
         <line x1="10" y1="11" x2="10" y2="17" />
         <line x1="14" y1="11" x2="14" y2="17" />
       </symbol>
+      <symbol id="icon-refresh" viewBox="0 0 24 24">
+        <polyline points="23 4 23 10 17 10" />
+        <polyline points="1 20 1 14 7 14" />
+        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+      </symbol>
     </defs>
   </svg>
 
@@ -188,6 +193,10 @@
         <button type="button" class="nav-item active" data-go="live">
           <svg class="icon" aria-hidden="true"><use href="#icon-grid"></use></svg>
           <span>Vista general</span>
+        </button>
+        <button type="button" class="nav-item" data-go="noc">
+          <svg class="icon" aria-hidden="true"><use href="#icon-radio"></use></svg>
+          <span>NOC</span>
         </button>
         <button type="button" class="nav-item" data-go="new">
           <svg class="icon" aria-hidden="true"><use href="#icon-file-plus"></use></svg>
@@ -237,10 +246,31 @@
           <div class="topbar-title" id="topbarTitle">Centro de reportes</div>
         </div>
       </div>
-      <button type="button" class="btn topbar-cta" id="btnTopNew">
-        <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-plus"></use></svg>
-        <span>Nuevo reporte</span>
-      </button>
+      <div class="topbar-actions">
+        <div class="notif-wrap" id="nocNotifWrap">
+          <button type="button" class="btn ghost topbar-notif-btn" id="btnNocNotif" aria-label="Notificaciones de nuevas órdenes NOC" aria-haspopup="true" aria-expanded="false">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-bell"></use></svg>
+            <span class="topbar-notif-label">Notificaciones</span>
+            <span class="notif-badge is-hidden" id="nocNotifBadge">0</span>
+          </button>
+          <div class="notif-panel" id="nocNotifPanel" role="region" aria-label="Notificaciones de nuevas órdenes NOC">
+            <div class="notif-panel-head">
+              <span class="notif-panel-title">Nuevas órdenes NOC</span>
+              <button type="button" class="notif-clear-btn is-hidden" id="btnNocNotifClear">Marcar leídas</button>
+            </div>
+            <div class="notif-panel-list" id="nocNotifList">
+              <div class="notif-empty">Sin órdenes nuevas por ahora.</div>
+            </div>
+            <div class="notif-panel-foot">
+              <button type="button" class="btn ghost btn-compact w-full" id="btnNocNotifGoNoc">Ver sección NOC</button>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="btn topbar-cta" id="btnTopNew">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-plus"></use></svg>
+          <span>Nuevo reporte</span>
+        </button>
+      </div>
     </header>
 
     <main class="main">
@@ -298,6 +328,66 @@
           </div>
 
           <div id="list"></div>
+        </div>
+      </section>
+
+      <section class="page" id="pNoc">
+        <div class="banner" id="nocBanner"></div>
+
+        <div class="status-strip">
+          <div class="noc-filters-wrap">
+            <select id="nocFranq" class="select-compact" aria-label="Filtrar órdenes por franquicia">
+              <option value="">Todas las franquicias</option>
+            </select>
+            <select id="nocTipo" class="select-compact" aria-label="Filtrar órdenes por tipo">
+              <option value="">Todos los tipos</option>
+            </select>
+          </div>
+          <div class="noc-sync-wrap">
+            <div class="update-info" id="nocSyncInfo">Conectando con SaePlus…</div>
+            <button type="button" class="btn ghost btn-compact" id="btnNocRefresh">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+              <span>Actualizar</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="nocKpiGrid"></div>
+
+        <div class="panel-card">
+          <div class="tab-bar" id="nocChips">
+            <button type="button" class="filter-btn active" data-noc-sla="">
+              <span>Todas</span>
+              <span class="tab-count" data-noc-count="">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-noc-sla="ok">
+              <span>Con tiempo</span>
+              <span class="tab-count" data-noc-count="ok">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-noc-sla="warning">
+              <span>Por vencer</span>
+              <span class="tab-count" data-noc-count="warning">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-noc-sla="danger">
+              <span>Vencidas</span>
+              <span class="tab-count" data-noc-count="danger">0</span>
+            </button>
+          </div>
+
+          <div class="panel-toolbar">
+            <div>
+              <h2 class="panel-title">Órdenes Técnicas · Asignar / Imprimir</h2>
+              <p class="panel-subtitle" id="nocSubtitle">0 órdenes</p>
+            </div>
+            <div class="panel-toolbar-actions">
+              <div class="search-field">
+                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                <input id="nocSearch" class="search-bar" placeholder="Buscar orden, abonado, cliente o sector...">
+              </div>
+            </div>
+          </div>
+
+          <div id="nocList"></div>
         </div>
       </section>
 
@@ -772,6 +862,34 @@
     </div>
   </div>
 
+  <div class="sheet" id="nocDetailModal">
+    <div class="sbox sbox--ticket">
+      <div class="sbox-header">
+        <div>
+          <h3 id="nocModalTitle">Detalle de orden</h3>
+          <div class="hint" id="nocModalSubtitle"></div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseNocModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <div class="noc-meta-grid" id="nocModalMeta"></div>
+      <div class="obs-history-box">
+        <div class="obs-history-section">
+          <div class="obs-history-title">Observación</div>
+          <div class="obs-history-text" id="nocModalObs"></div>
+        </div>
+      </div>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn" id="btnCopyNocOrder">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-copy"></use></svg>
+          <span>Copiar resumen</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCloseNocModalFooter">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="sheet" id="gestionAddModal">
     <div class="sbox">
       <div class="sbox-header">
@@ -826,6 +944,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=46"></script>
+  <script type="module" src="js/main.js?v=49"></script>
 </body>
 </html>

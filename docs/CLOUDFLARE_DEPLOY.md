@@ -85,7 +85,28 @@ node scripts/export-mysql-dump-to-d1.mjs database/registros_noc.sql .cloudflare/
 3. Verifica en el navegador:
    - `/` (interfaz principal carga correctamente sin errores en consola)
    - `/api/health` (`ok: true`, `database: "connected"`)
+   - `/api/noc/ordenes` (órdenes técnicas de SaePlus para la sección **NOC**, una vez configurados los secretos locales)
    - Crear un reporte de prueba, editar un catálogo en **Gestión** y guardar un **Cierre de jornada**.
+
+### Secretos de SaePlus (Sección NOC)
+
+La sección **NOC** consulta en solo lectura las órdenes de **Operaciones / Órdenes Técnicas / Asignar/Imprimir Orden** desde el servidor mediante `SAE_USER` y `SAE_PASSWORD` (nunca en el navegador ni en el repositorio):
+
+1. **En desarrollo local (`cf dev`)**: crea un archivo `.dev.vars` (ignorado por Git) en la raíz del proyecto:
+
+```dotenv
+SAE_USER=<USUARIO_SAEPLUS>
+SAE_PASSWORD=<CONTRASENA_SAEPLUS>
+```
+
+2. **En producción (Cloudflare Workers)**: registra los secretos antes o durante el despliegue (`cf` usa Wrangler para secretos individuales):
+
+```powershell
+npx wrangler secret put SAE_USER --name registro-noc
+npx wrangler secret put SAE_PASSWORD --name registro-noc
+```
+
+3. **En XAMPP / PHP (`api/`)**: define `sae_user` y `sae_password` dentro de `api/config.local.php` (o mediante variables de entorno `SAE_USER` / `SAE_PASSWORD`).
 
 ---
 

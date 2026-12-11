@@ -28,6 +28,7 @@ import {
   listRegistros,
 } from './registroRepository.js';
 import { createCierre, exportCierresJson, listCierres } from './cierreRepository.js';
+import { getSaePlusClient } from './saePlusClient.js';
 
 const STATIC_ROUTES = {
   '/health': ['GET'],
@@ -40,6 +41,7 @@ const STATIC_ROUTES = {
   '/registros': ['GET', 'POST'],
   '/cierres': ['GET', 'POST'],
   '/cierres/export': ['GET'],
+  '/noc/ordenes': ['GET'],
 };
 
 const D1_CAPABILITIES = {
@@ -122,6 +124,27 @@ async function dispatchApi(request, env, routePath, query) {
 
   if (!allowedMethods.includes(method)) {
     return errorPayload(405, 'Método no permitido', 'METHOD_NOT_ALLOWED');
+  }
+
+  if (routePath === '/noc/ordenes') {
+    const refreshStr = readScalarString(query.refresh ?? null, 'refresh').toLowerCase();
+    const forceRefresh = refreshStr === '1' || refreshStr === 'true';
+    const saeClient = env?.SAE_CLIENT && typeof env.SAE_CLIENT.fetchAsignarImprimirOrdenes === 'function'
+      ? env.SAE_CLIENT
+      : getSaePlusClient(env);
+    const result = await saeClient.fetchAsignarImprimirOrdenes({ forceRefresh });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: result.orders,
+        totalCount: result.totalCount,
+        returnedCount: result.returnedCount,
+        truncated: result.truncated,
+        fetchedAt: result.fetchedAt,
+        fromCache: Boolean(result.fromCache),
+      },
+    };
   }
 
   const db = env?.DB;

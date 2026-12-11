@@ -2,7 +2,7 @@ import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DB_SCHEMA_ID, DEFAULT_API_BASE, OLT_GROUPS, STORAGE_KEY } from '../js/config.js';
+import { DB_SCHEMA_ID, DEFAULT_API_BASE, NOC_NOTIFICATION_SOUND_URL, NOC_POLL_INTERVAL_MS, OLT_GROUPS, STORAGE_KEY } from '../js/config.js';
 
 function createMemoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -128,6 +128,12 @@ function createMockElement(tagName = 'div', id = '') {
         el.children = parseCierreListHtml(_innerHTML, el);
       } else if (el.id === 'gList') {
         el.children = parseGestionListHtml(_innerHTML, el);
+      } else if (el.id === 'nocKpiGrid') {
+        el.children = parseNocKpiHtml(_innerHTML, el);
+      } else if (el.id === 'nocList') {
+        el.children = parseNocListHtml(_innerHTML, el);
+      } else if (el.id === 'nocNotifList') {
+        el.children = parseNocNotifListHtml(_innerHTML, el);
       }
     },
     get nextElementSibling() {
@@ -232,6 +238,11 @@ function matchesSimpleSelector(el, sel) {
   if (sel === '[data-g-tab]') return el.dataset?.gTab !== undefined;
   if (sel === '[data-gestion-edit]') return el.dataset?.gestionEdit !== undefined;
   if (sel === '[data-gestion-delete]') return el.dataset?.gestionDelete !== undefined;
+  if (sel === '[data-noc-count]') return el.dataset?.nocCount !== undefined;
+  if (sel === '[data-noc-sla]') return el.dataset?.nocSla !== undefined;
+  if (sel === '[data-noc-kpi]') return el.dataset?.nocKpi !== undefined;
+  if (sel === '[data-noc-order]') return el.dataset?.nocOrder !== undefined;
+  if (sel === '[data-notif-order]') return el.dataset?.notifOrder !== undefined;
   return el.tagName === sel.toUpperCase();
 }
 
@@ -345,6 +356,62 @@ function parseGestionListHtml(html, parent) {
   return nodes;
 }
 
+function parseNocKpiHtml(html, parent) {
+  const nodes = [];
+  const btnRe = /data-noc-kpi="([^"]*)"/g;
+  let match;
+  while ((match = btnRe.exec(html)) !== null) {
+    const btn = createMockElement('button');
+    btn.classList.add('kpi-card');
+    btn.dataset.nocKpi = unescapeAttr(match[1]);
+    btn.parentNode = parent;
+    nodes.push(btn);
+  }
+  return nodes;
+}
+
+function parseNocListHtml(html, parent) {
+  const nodes = [];
+  const rowRe = /<div class="noc-row[^"]*" data-noc-order="([^"]*)">[\s\S]*?(?=<div class="noc-row|<div class="panel-more-wrap"|<div class="panel-footer"|$)/g;
+  let match;
+  while ((match = rowRe.exec(html)) !== null) {
+    const row = createMockElement('div');
+    row.classList.add('noc-row');
+    row.dataset.nocOrder = unescapeAttr(match[1]);
+    row.parentNode = parent;
+    const btn = createMockElement('button');
+    btn.classList.add('btn-action', 'btn-ticket');
+    btn.dataset.action = 'noc-detail';
+    btn.dataset.nocOrder = row.dataset.nocOrder;
+    btn.parentNode = row;
+    row.children.push(btn);
+    nodes.push(row);
+  }
+  const actionRe = /data-action="(noc-more|noc-retry)"/g;
+  let actMatch;
+  while ((actMatch = actionRe.exec(html)) !== null) {
+    const btn = createMockElement('button');
+    btn.dataset.action = actMatch[1];
+    btn.parentNode = parent;
+    nodes.push(btn);
+  }
+  return nodes;
+}
+
+function parseNocNotifListHtml(html, parent) {
+  const nodes = [];
+  const itemRe = /data-notif-order="([^"]*)"/g;
+  let match;
+  while ((match = itemRe.exec(html)) !== null) {
+    const btn = createMockElement('button');
+    btn.classList.add('notif-item');
+    btn.dataset.notifOrder = unescapeAttr(match[1]);
+    btn.parentNode = parent;
+    nodes.push(btn);
+  }
+  return nodes;
+}
+
 function addOption(selectEl, value, text = value, selected = false) {
   const opt = createMockElement('option');
   opt.value = value;
@@ -381,6 +448,7 @@ function createMockDocument() {
     ['topbarTitle', 'div'],
     ['btnTopNew', 'button'],
     ['pLive', 'section'],
+    ['pNoc', 'section'],
     ['pNew', 'section'],
     ['pTicket', 'section'],
     ['pCierre', 'section'],
@@ -506,6 +574,31 @@ function createMockDocument() {
     ['gmValue', 'input'],
     ['btnGuardarGestion', 'button'],
     ['btnCancelarGestion', 'button'],
+    ['nocBanner', 'div'],
+    ['nocFranq', 'select'],
+    ['nocTipo', 'select'],
+    ['nocSyncInfo', 'div'],
+    ['btnNocRefresh', 'button'],
+    ['nocKpiGrid', 'div'],
+    ['nocChips', 'div'],
+    ['nocSubtitle', 'p'],
+    ['nocSearch', 'input'],
+    ['nocList', 'div'],
+    ['nocDetailModal', 'div'],
+    ['nocModalTitle', 'h3'],
+    ['nocModalSubtitle', 'div'],
+    ['nocModalMeta', 'div'],
+    ['nocModalObs', 'div'],
+    ['btnCopyNocOrder', 'button'],
+    ['btnCloseNocModal', 'button'],
+    ['btnCloseNocModalFooter', 'button'],
+    ['nocNotifWrap', 'div'],
+    ['btnNocNotif', 'button'],
+    ['nocNotifBadge', 'span'],
+    ['nocNotifPanel', 'div'],
+    ['btnNocNotifClear', 'button'],
+    ['nocNotifList', 'div'],
+    ['btnNocNotifGoNoc', 'button'],
     ['toast', 'div'],
   ];
 
@@ -513,10 +606,33 @@ function createMockDocument() {
     register(id, tag);
   }
 
-  for (const id of ['pLive', 'pNew', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+  for (const id of ['pLive', 'pNoc', 'pNew', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
+
+  const sidebarEl = elements.get('sidebar');
+  for (const go of ['live', 'noc', 'new', 'ticket', 'cierre', 'export', 'gestion']) {
+    const navBtn = createMockElement('button');
+    navBtn.classList.add('nav-item');
+    if (go === 'live') navBtn.classList.add('active');
+    navBtn.dataset.go = go;
+    sidebarEl.appendChild(navBtn);
+  }
+
+  const nocChipsEl = elements.get('nocChips');
+  for (const key of ['', 'ok', 'warning', 'danger']) {
+    const btn = createMockElement('button');
+    btn.classList.add('filter-btn');
+    if (key === '') btn.classList.add('active');
+    btn.dataset.nocSla = key;
+    const countSpan = createMockElement('span');
+    countSpan.classList.add('tab-count');
+    countSpan.dataset.nocCount = key;
+    countSpan.textContent = '0';
+    btn.appendChild(countSpan);
+    nocChipsEl.appendChild(btn);
+  }
 
   const gNewTypeEl = elements.get('gNewType');
   addOption(gNewTypeEl, 'analistas', 'Analistas', true);
@@ -610,6 +726,7 @@ function createMockDocument() {
   return {
     body,
     documentElement,
+    visibilityState: 'visible',
     getElementById: (id) => elements.get(id) || null,
     createElement: (tag) => createMockElement(tag),
     querySelector: (sel) => (sel === 'meta[name="theme-color"]' ? metaTheme : null),
@@ -617,6 +734,11 @@ function createMockDocument() {
     addEventListener: (type, fn) => {
       if (!docListeners.has(type)) docListeners.set(type, []);
       docListeners.get(type).push(fn);
+    },
+    async dispatchDocEvent(type, evt = {}) {
+      for (const fn of docListeners.get(type) || []) {
+        await fn({ type, ...evt });
+      }
     },
     elements,
   };
@@ -629,6 +751,7 @@ const originalDescriptors = {
   fetch: Object.getOwnPropertyDescriptor(globalThis, 'fetch'),
   confirm: Object.getOwnPropertyDescriptor(globalThis, 'confirm'),
   setInterval: Object.getOwnPropertyDescriptor(globalThis, 'setInterval'),
+  clearInterval: Object.getOwnPropertyDescriptor(globalThis, 'clearInterval'),
 };
 
 const memoryStorage = createMemoryStorage({
@@ -637,6 +760,7 @@ const memoryStorage = createMemoryStorage({
 });
 let mockDoc = createMockDocument();
 const intervalCalls = [];
+const clearedIntervals = [];
 
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
@@ -662,8 +786,16 @@ Object.defineProperty(globalThis, 'setInterval', {
   configurable: true,
   writable: true,
   value: (fn, ms) => {
-    intervalCalls.push({ fn, ms });
-    return intervalCalls.length;
+    const id = intervalCalls.length + 1;
+    intervalCalls.push({ id, fn, ms });
+    return id;
+  },
+});
+Object.defineProperty(globalThis, 'clearInterval', {
+  configurable: true,
+  writable: true,
+  value: (id) => {
+    clearedIntervals.push(id);
   },
 });
 
@@ -695,6 +827,17 @@ const {
   openGestionEditModal,
   renderGestionView,
 } = await import('../js/ui/gestionView.js');
+const {
+  closeNocOrderDetail,
+  initNocView,
+  loadNocOrders,
+  openNocOrderDetail,
+  renderNocOrders,
+  resetNocViewState,
+  startNocPolling,
+  stopNocPolling,
+} = await import('../js/ui/nocView.js');
+const { playNotificationSound, resetNotificationAudio } = await import('../js/ui/sound.js');
 const { bootstrap, loadCatalogsFromApi, sync } = await import('../js/main.js');
 
 after(() => {
@@ -721,6 +864,9 @@ function resetTestEnv() {
   store.editCorr = null;
   store.selCorr = null;
   intervalCalls.length = 0;
+  clearedIntervals.length = 0;
+  stopNocPolling();
+  resetNocViewState();
   globalThis.confirm = () => true;
   globalThis.fetch = async (url) => {
     throw new Error(`Unexpected fetch: ${url}`);
@@ -731,11 +877,17 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=46/);
-    assert.match(html, /css\/layout\.css\?v=46/);
-    assert.match(html, /css\/components\.css\?v=46/);
-    assert.match(html, /js\/main\.js\?v=46/);
-    assert.doesNotMatch(html, /\?v=45/);
+    assert.match(html, /css\/variables\.css\?v=49/);
+    assert.match(html, /css\/layout\.css\?v=49/);
+    assert.match(html, /css\/components\.css\?v=49/);
+    assert.match(html, /js\/main\.js\?v=49/);
+    assert.doesNotMatch(html, /\?v=48/);
+    assert.equal(fs.existsSync(path.join(process.cwd(), NOC_NOTIFICATION_SOUND_URL)), true);
+    assert.match(html, /data-go="noc"/);
+    assert.match(html, /id="pNoc"/);
+    assert.match(html, /id="nocDetailModal"/);
+    assert.match(html, /id="btnNocNotif"/);
+    assert.match(html, /id="nocNotifPanel"/);
     assert.match(html, /id="sHistoryBox"/);
     assert.match(html, /id="tmHistory"/);
 
@@ -1329,6 +1481,21 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
           }),
         };
       }
+      if (url.startsWith('api/noc/ordenes')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: [],
+            totalCount: 0,
+            returnedCount: 0,
+            truncated: false,
+            fetchedAt: '2026-12-11T18:00:00.000Z',
+            fromCache: false,
+          }),
+        };
+      }
       throw new Error(`Unexpected fetch URL: ${url}`);
     };
 
@@ -1352,7 +1519,10 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
     // Bootstrap hydrates cached state and schedules polling
     requestedUrls.length = 0;
     bootstrap();
-    assert.equal(intervalCalls.length, 1);
+    assert.deepEqual(
+      intervalCalls.map((c) => c.ms),
+      [8000, NOC_POLL_INTERVAL_MS]
+    );
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     // Concurrent sync guard drops overlapping polling call while in-flight
@@ -1952,6 +2122,472 @@ describe('monthly filters across Vista General, Tickets, and Exportar Datos', ()
     } finally {
       URL.createObjectURL = origCreateObjectURL;
       mockDoc.createElement = origCreateElement;
+    }
+  });
+});
+
+describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
+  beforeEach(resetTestEnv);
+
+  const MOCK_NOC_ORDERS = [
+    {
+      idOrden: 'ORD-1',
+      nroOrden: 'WM18778',
+      nroContrato: 'WM001867',
+      cliente: 'Abonado Demo <script>alert(1)</script>',
+      statusOrden: 'CREADA',
+      tipoOrden: 'ORDEN DE SERVICIOS',
+      detalleTipoOrden: 'SOPORTE L2',
+      fechaOrden: '11/12/2026',
+      fechaCompromiso: '11/12/2026',
+      observacion: 'SOPORTE L1 Y L2 (NOC): Falla de enlace <img src=x onerror=alert(1)>',
+      franquicia: 'WAVE MGTA',
+      ciudad: 'PORLAMAR',
+      sector: 'RAUL LEONI',
+      grupoTrabajo: 'Soporte nivel 1',
+      razon: '',
+      tiempoAtencion: '24 horas',
+      tiempoTranscurrido: '4 horas',
+      sla: 'warning',
+      slaLabel: 'Por vencer',
+      hasRejections: false,
+    },
+    {
+      idOrden: 'ORD-2',
+      nroOrden: 'WM18790',
+      nroContrato: 'WM015594',
+      cliente: 'Abonado Beta',
+      statusOrden: 'CREADA',
+      tipoOrden: 'ORDEN DE RECLAMOS WAVE',
+      detalleTipoOrden: 'LOS ROJO',
+      fechaOrden: '10/12/2026',
+      fechaCompromiso: '10/12/2026',
+      observacion: 'Escalado a Soporte NOC por atenuación crítica',
+      franquicia: 'WAVE CPNO',
+      ciudad: 'CARUPANO',
+      sector: 'CENTRO',
+      grupoTrabajo: '',
+      razon: 'FIBRA ATENUADA',
+      tiempoAtencion: '12 horas',
+      tiempoTranscurrido: '28 horas',
+      sla: 'danger',
+      slaLabel: 'Vencida',
+      hasRejections: true,
+    },
+    {
+      idOrden: 'ORD-3',
+      nroOrden: 'WM18801',
+      nroContrato: 'WM020001',
+      cliente: 'Abonado Gamma',
+      statusOrden: 'CREADA',
+      tipoOrden: 'ORDEN MIGRACION WAVE',
+      detalleTipoOrden: 'CAMBIO PLAN',
+      fechaOrden: '11/12/2026',
+      fechaCompromiso: '12/12/2026',
+      observacion: 'Migración programada',
+      franquicia: 'WAVE MGTA',
+      ciudad: 'PAMPATAR',
+      sector: 'COSTA AZUL',
+      grupoTrabajo: 'Revisiones NOC',
+      razon: '',
+      tiempoAtencion: '48 horas',
+      tiempoTranscurrido: '1 hora',
+      sla: 'ok',
+      slaLabel: 'Con tiempo',
+      hasRejections: false,
+    },
+    {
+      idOrden: 'ORD-EXCLUDED',
+      nroOrden: 'WM99999',
+      nroContrato: 'WM099999',
+      cliente: 'Orden Fuera de Alcance',
+      statusOrden: 'CREADA',
+      tipoOrden: 'ORDEN DE SERVICIOS',
+      detalleTipoOrden: 'INSTALACION',
+      fechaOrden: '11/12/2026',
+      fechaCompromiso: '12/12/2026',
+      observacion: 'Visita técnica domiciliaria estándar',
+      franquicia: 'WAVE MGTA',
+      ciudad: 'PORLAMAR',
+      sector: 'CONEJEROS',
+      grupoTrabajo: 'OPERACIONES',
+      razon: '',
+      tiempoAtencion: '24 horas',
+      tiempoTranscurrido: '3 horas',
+      sla: 'ok',
+      slaLabel: 'Con tiempo',
+      hasRejections: false,
+    },
+  ];
+
+  it('filters NOC scope by group/observation, sorts newest first, swaps Grupo/Ubicación columns, removes /24 horas, and preserves select filters', async () => {
+    // Pass oldest-first to verify newest-first sorting in UI
+    const unsortedOrders = [MOCK_NOC_ORDERS[1], MOCK_NOC_ORDERS[0], MOCK_NOC_ORDERS[2], MOCK_NOC_ORDERS[3]];
+    initNocView({
+      fetchOrdersImpl: async () => ({
+        data: unsortedOrders,
+        totalCount: 4,
+        returnedCount: 4,
+        truncated: false,
+        fetchedAt: '2026-12-11T18:00:00.000Z',
+        fromCache: false,
+      }),
+    });
+
+    const ok = await loadNocOrders();
+    assert.equal(ok, true);
+
+    // Non-NOC order WM99999 (OPERACIONES without NOC keywords) must be excluded
+    const listHtml = mockDoc.getElementById('nocList').innerHTML;
+    assert.match(listHtml, /WM18778/);
+    assert.match(listHtml, /WM18790/);
+    assert.match(listHtml, /WM18801/);
+    assert.doesNotMatch(listHtml, /WM99999/);
+
+    // Verify newest -> oldest order: WM18801 (11/12, 1h) -> WM18778 (11/12, 4h) -> WM18790 (10/12, 28h)
+    const idx18801 = listHtml.indexOf('WM18801');
+    const idx18778 = listHtml.indexOf('WM18778');
+    const idx18790 = listHtml.indexOf('WM18790');
+    assert.ok(idx18801 >= 0 && idx18778 > idx18801 && idx18790 > idx18778, 'Expected newest orders rendered first');
+
+    // Tiempo column must NOT render "/ 24 horas", "/ 12 horas", or "/ 48 horas"
+    assert.match(listHtml, /4 horas/);
+    assert.doesNotMatch(listHtml, /\/\s*24 horas/);
+    assert.doesNotMatch(listHtml, /\/\s*12 horas/);
+    assert.doesNotMatch(listHtml, /\/\s*48 horas/);
+
+    // Table column 2 is Grupo and column 1 metadata has Ubicación
+    assert.match(listHtml, /<span>Grupo<\/span>/);
+    assert.doesNotMatch(listHtml, /<span>Ubicación<\/span>/);
+    assert.match(listHtml, /<div class="report-node"[^>]*>Soporte nivel 1<\/div>/);
+    assert.match(listHtml, /<div class="report-node"[^>]*>Sin asignar<\/div>/);
+    assert.match(listHtml, /Ubicación:\s*WAVE MGTA · PORLAMAR · RAUL LEONI/);
+    assert.doesNotMatch(listHtml, /<span>Grupo:\s*Soporte nivel 1<\/span>/);
+
+    assert.match(mockDoc.getElementById('nocKpiGrid').innerHTML, /Total/);
+    assert.match(mockDoc.getElementById('nocKpiGrid').innerHTML, /Con tiempo/);
+    assert.match(mockDoc.getElementById('nocKpiGrid').innerHTML, /Por vencer/);
+    assert.match(mockDoc.getElementById('nocKpiGrid').innerHTML, /Vencidas/);
+
+    const countBySla = {};
+    for (const el of mockDoc.querySelectorAll('[data-noc-count]')) {
+      countBySla[el.dataset.nocCount] = el.textContent;
+    }
+    assert.deepEqual(countBySla, { '': '3', ok: '1', warning: '1', danger: '1' });
+
+    const franqOpts = mockDoc.getElementById('nocFranq').options.map((o) => o.value);
+    assert.deepEqual(franqOpts, ['', 'WAVE CPNO', 'WAVE MGTA']);
+    const tipoOpts = mockDoc.getElementById('nocTipo').options.map((o) => o.value);
+    assert.deepEqual(tipoOpts, [
+      '',
+      'ORDEN DE RECLAMOS WAVE',
+      'ORDEN DE SERVICIOS',
+      'ORDEN MIGRACION WAVE',
+    ]);
+
+    mockDoc.getElementById('nocFranq').value = 'WAVE MGTA';
+    await mockDoc.getElementById('nocFranq').dispatchEvent('change');
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18778/);
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18801/);
+    assert.doesNotMatch(mockDoc.getElementById('nocList').innerHTML, /WM18790/);
+
+    // Subsequent sync preserves selected franchise filter
+    await loadNocOrders();
+    assert.equal(mockDoc.getElementById('nocFranq').value, 'WAVE MGTA');
+  });
+
+  it('filters by SLA tab, KPI card, order type, and search query, and escapes XSS in detail modal', async () => {
+    initNocView({
+      fetchOrdersImpl: async () => ({
+        data: MOCK_NOC_ORDERS,
+        totalCount: 3,
+        returnedCount: 3,
+        truncated: false,
+        fetchedAt: '2026-12-11T18:00:00.000Z',
+        fromCache: false,
+      }),
+    });
+    await loadNocOrders();
+
+    // Filter via KPI card (warning)
+    const warnKpi = mockDoc.querySelectorAll('[data-noc-kpi]').find((b) => b.dataset.nocKpi === 'warning');
+    await mockDoc.getElementById('nocKpiGrid').dispatchEvent({ type: 'click', target: warnKpi });
+    assert.match(mockDoc.getElementById('nocSubtitle').textContent, /1 de 3/);
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18778/);
+    assert.doesNotMatch(mockDoc.getElementById('nocList').innerHTML, /WM18790/);
+
+    // Clear SLA filter via tab and search
+    const allTab = mockDoc.querySelectorAll('[data-noc-sla]').find((b) => b.dataset.nocSla === '');
+    await mockDoc.getElementById('nocChips').dispatchEvent({ type: 'click', target: allTab });
+    mockDoc.getElementById('nocSearch').value = 'atenuacion';
+    await mockDoc.getElementById('nocSearch').dispatchEvent('input');
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18790/);
+    assert.doesNotMatch(mockDoc.getElementById('nocList').innerHTML, /WM18778/);
+
+    // XSS escaping in list and detail modal
+    mockDoc.getElementById('nocSearch').value = '';
+    await mockDoc.getElementById('nocSearch').dispatchEvent('input');
+    assert.doesNotMatch(mockDoc.getElementById('nocList').innerHTML, /<script>/i);
+    assert.doesNotMatch(mockDoc.getElementById('nocList').innerHTML, /<img\s/i);
+
+    assert.equal(openNocOrderDetail('ORD-1'), true);
+    assert.equal(mockDoc.getElementById('nocDetailModal').classList.contains('show'), true);
+    assert.doesNotMatch(mockDoc.getElementById('nocModalMeta').innerHTML, /<script>/i);
+    assert.match(mockDoc.getElementById('nocModalMeta').innerHTML, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+    assert.equal(mockDoc.getElementById('nocModalObs').textContent, 'SOPORTE L1 Y L2 (NOC): Falla de enlace <img src=x onerror=alert(1)>');
+
+    closeNocOrderDetail();
+    assert.equal(mockDoc.getElementById('nocDetailModal').classList.contains('show'), false);
+  });
+
+  it('registers 60-second polling interval, prevents overlapping requests, and clears timer on stopNocPolling', async () => {
+    let fetchCount = 0;
+    let releaseSecond = null;
+    initNocView({
+      pollIntervalMs: NOC_POLL_INTERVAL_MS,
+      fetchOrdersImpl: async () => {
+        fetchCount += 1;
+        if (fetchCount === 2) {
+          await new Promise((resolve) => {
+            releaseSecond = resolve;
+          });
+        }
+        return {
+          data: MOCK_NOC_ORDERS,
+          totalCount: 3,
+          returnedCount: 3,
+          truncated: false,
+          fetchedAt: '2026-12-11T18:00:00.000Z',
+          fromCache: false,
+        };
+      },
+    });
+
+    startNocPolling();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(fetchCount, 1);
+
+    const nocInterval = intervalCalls.find((c) => c.ms === 60000);
+    assert.ok(nocInterval, 'Expected 60000 ms polling interval');
+
+    // Trigger tick -> starts 2nd fetch, held open
+    const tickPromise = nocInterval.fn();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(fetchCount, 2);
+
+    // Overlapping tick while 2nd fetch is still in flight must be ignored
+    await nocInterval.fn();
+    assert.equal(fetchCount, 2);
+
+    releaseSecond();
+    await tickPromise;
+
+    stopNocPolling();
+    assert.ok(clearedIntervals.includes(nocInterval.id));
+  });
+
+  it('renders retry state on initial failure and preserves stale orders with warning banner on background failure', async () => {
+    let shouldFail = true;
+    initNocView({
+      fetchOrdersImpl: async () => {
+        if (shouldFail) {
+          throw new Error('Credenciales de SaePlus no configuradas');
+        }
+        return {
+          data: MOCK_NOC_ORDERS,
+          totalCount: 3,
+          returnedCount: 3,
+          truncated: false,
+          fetchedAt: '2026-12-11T18:00:00.000Z',
+          fromCache: false,
+        };
+      },
+    });
+
+    const firstOk = await loadNocOrders();
+    assert.equal(firstOk, false);
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /data-action="noc-retry"/);
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /Credenciales de SaePlus no configuradas/);
+
+    // Now succeed
+    shouldFail = false;
+    const retryBtn = mockDoc.getElementById('nocList').querySelector('[data-action]');
+    await mockDoc.getElementById('nocList').dispatchEvent({ type: 'click', target: retryBtn });
+    await new Promise((r) => setTimeout(r, 0));
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18778/);
+
+    // Now fail on background poll -> existing rows stay intact and #nocBanner shows warning
+    shouldFail = true;
+    const bgOk = await loadNocOrders();
+    assert.equal(bgOk, false);
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18778/);
+    assert.equal(mockDoc.getElementById('nocBanner').classList.contains('show'), true);
+    assert.match(mockDoc.getElementById('nocBanner').innerHTML, /No se pudo actualizar SaePlus/);
+  });
+
+  it('tracks new NOC orders in topbar notifications, plays sound on new NOC orders only, navigates to detail on click, and clears unread', async () => {
+    let batch = MOCK_NOC_ORDERS;
+    const navigated = [];
+    let soundCalls = 0;
+    initNocView({
+      onNavigateToNoc: () => navigated.push('noc'),
+      playSoundImpl: () => {
+        soundCalls += 1;
+      },
+      fetchOrdersImpl: async () => ({
+        data: batch,
+        totalCount: batch.length,
+        returnedCount: batch.length,
+        truncated: false,
+        fetchedAt: '2026-12-11T18:00:00.000Z',
+        fromCache: false,
+      }),
+    });
+
+    // Initial baseline load produces 0 unread notifications and 0 sound plays
+    await loadNocOrders();
+    assert.equal(soundCalls, 0);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), true);
+    assert.match(mockDoc.getElementById('nocNotifList').innerHTML, /Sin órdenes nuevas/);
+
+    // Subsequent poll with 1 new NOC order + 1 new non-NOC order notifies only for the NOC order
+    batch = [
+      {
+        idOrden: 'ORD-NEW-NOC',
+        nroOrden: 'WM19001',
+        nroContrato: 'WM050001',
+        cliente: 'Cliente Nuevo <script>xss</script>',
+        statusOrden: 'CREADA',
+        tipoOrden: 'ORDEN DE RECLAMOS WAVE',
+        detalleTipoOrden: 'SIN NAVEGACION',
+        fechaOrden: '11/12/2026',
+        fechaCompromiso: '11/12/2026',
+        observacion: 'Escalado por soporte nivel 2',
+        franquicia: 'WAVE MGTA',
+        ciudad: 'PORLAMAR',
+        sector: 'CENTRO',
+        grupoTrabajo: 'Soporte nivel 2',
+        razon: '',
+        tiempoAtencion: '24 horas',
+        tiempoTranscurrido: '5 min',
+        sla: 'ok',
+        slaLabel: 'Con tiempo',
+        hasRejections: false,
+      },
+      {
+        idOrden: 'ORD-NEW-OTHER',
+        nroOrden: 'WM19002',
+        nroContrato: 'WM050002',
+        cliente: 'Otro Cliente',
+        statusOrden: 'CREADA',
+        tipoOrden: 'ORDEN DE SERVICIOS',
+        detalleTipoOrden: 'OTRO',
+        fechaOrden: '11/12/2026',
+        fechaCompromiso: '11/12/2026',
+        observacion: 'Instalación normal',
+        franquicia: 'WAVE MGTA',
+        ciudad: 'PORLAMAR',
+        sector: 'CENTRO',
+        grupoTrabajo: 'OPERACIONES',
+        razon: '',
+        tiempoAtencion: '24 horas',
+        tiempoTranscurrido: '5 min',
+        sla: 'ok',
+        slaLabel: 'Con tiempo',
+        hasRejections: false,
+      },
+      ...MOCK_NOC_ORDERS,
+    ];
+
+    await loadNocOrders();
+    assert.equal(soundCalls, 1);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), false);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').textContent, '1');
+    const notifHtml = mockDoc.getElementById('nocNotifList').innerHTML;
+    assert.match(notifHtml, /WM19001/);
+    assert.doesNotMatch(notifHtml, /WM19002/);
+    assert.doesNotMatch(notifHtml, /<script>/i);
+
+    // Toggle panel open
+    await mockDoc.getElementById('btnNocNotif').click();
+    assert.equal(mockDoc.getElementById('nocNotifPanel').classList.contains('show'), true);
+
+    // Click notification item -> navigates to NOC, closes panel, marks read, opens detail modal
+    const itemBtn = mockDoc.getElementById('nocNotifList').querySelector('[data-notif-order]');
+    await mockDoc.getElementById('nocNotifList').dispatchEvent({ type: 'click', target: itemBtn });
+    assert.deepEqual(navigated, ['noc']);
+    assert.equal(mockDoc.getElementById('nocNotifPanel').classList.contains('show'), false);
+    assert.equal(mockDoc.getElementById('nocDetailModal').classList.contains('show'), true);
+    assert.equal(mockDoc.getElementById('nocModalTitle').textContent, 'Orden · WM19001');
+    assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), true);
+
+    // Trigger another new order and test Marcar leídas
+    batch = [
+      {
+        ...batch[0],
+        idOrden: 'ORD-NEW-NOC-2',
+        nroOrden: 'WM19003',
+      },
+      ...batch,
+    ];
+    await loadNocOrders();
+    assert.equal(mockDoc.getElementById('nocNotifBadge').textContent, '1');
+    await mockDoc.getElementById('btnNocNotifClear').click();
+    assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), true);
+    assert.match(mockDoc.getElementById('nocNotifList').innerHTML, /Sin órdenes nuevas/);
+
+    // Adding only a non-NOC order must NOT trigger sound or unread notification
+    const prevSoundCalls = soundCalls;
+    batch = [
+      {
+        ...batch[1],
+        idOrden: 'ORD-NON-NOC-ONLY',
+        nroOrden: 'WM19099',
+        grupoTrabajo: 'OPERACIONES',
+        observacion: 'Sin relación NOC',
+      },
+      ...batch,
+    ];
+    await loadNocOrders();
+    assert.equal(soundCalls, prevSoundCalls);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), true);
+  });
+});
+
+describe('notification sound player', () => {
+  it('reuses Audio instance with NOC_NOTIFICATION_SOUND_URL, resets currentTime, and handles autoplay rejections safely', async () => {
+    const origAudio = globalThis.Audio;
+    const created = [];
+    let playCount = 0;
+    globalThis.Audio = class MockAudio {
+      constructor(src) {
+        this.src = src;
+        this.preload = '';
+        this.currentTime = 2;
+        created.push(this);
+      }
+      play() {
+        playCount += 1;
+        return Promise.reject(new Error('Autoplay blocked'));
+      }
+    };
+
+    try {
+      resetNotificationAudio();
+      await playNotificationSound();
+      await playNotificationSound();
+      assert.equal(created.length, 1);
+      assert.equal(created[0].src, NOC_NOTIFICATION_SOUND_URL);
+      assert.equal(created[0].preload, 'auto');
+      assert.equal(created[0].currentTime, 0);
+      assert.equal(playCount, 2);
+    } finally {
+      resetNotificationAudio();
+      if (origAudio === undefined) {
+        delete globalThis.Audio;
+      } else {
+        globalThis.Audio = origAudio;
+      }
     }
   });
 });

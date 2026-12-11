@@ -1,5 +1,7 @@
 # Configuración local con credenciales
 api/config.local.php
+.dev.vars
+.dev.vars.*
 .env
 .env.*
 

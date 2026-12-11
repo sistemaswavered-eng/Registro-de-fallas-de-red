@@ -9,6 +9,7 @@ import {
   fetchCatalogs,
   fetchCierres,
   fetchHealth,
+  fetchNocOrdenes,
   fetchRegistros,
   saveCierreJornada,
   updateCatalogItem,
@@ -517,5 +518,66 @@ describe('catalog CRUD endpoints', () => {
       }
     );
     assert.equal(called, false);
+  });
+});
+
+describe('fetchNocOrdenes', () => {
+  it('fetches GET /noc/ordenes with cache no-store and supports refresh=true', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: [{ idOrden: 'ORD1', nroOrden: 'WM1001', sla: 'warning' }],
+          totalCount: 1,
+          returnedCount: 1,
+          truncated: false,
+          fetchedAt: '2026-12-11T18:00:00.000Z',
+          fromCache: true,
+        }),
+      };
+    };
+
+    const res = await fetchNocOrdenes('api', {}, mockFetch);
+    assert.match(calls[0].url, /^api\/noc\/ordenes\?t=\d+$/);
+    assert.equal(calls[0].opts.method, 'GET');
+    assert.equal(calls[0].opts.cache, 'no-store');
+    assert.deepEqual(res, {
+      data: [{ idOrden: 'ORD1', nroOrden: 'WM1001', sla: 'warning' }],
+      totalCount: 1,
+      returnedCount: 1,
+      truncated: false,
+      fetchedAt: '2026-12-11T18:00:00.000Z',
+      fromCache: true,
+    });
+
+    await fetchNocOrdenes('/api', { refresh: true }, mockFetch);
+    assert.match(calls[1].url, /^\/api\/noc\/ordenes\?refresh=1&t=\d+$/);
+  });
+
+  it('propagates ApiError on 503 SAE_NOT_CONFIGURED and 502 SAE_CONTRACT_ERROR', async () => {
+    for (const [status, code, errorMsg] of [
+      [503, 'SAE_NOT_CONFIGURED', 'Credenciales no configuradas'],
+      [502, 'SAE_CONTRACT_ERROR', 'Respuesta inesperada'],
+    ]) {
+      await assert.rejects(
+        () =>
+          fetchNocOrdenes('api', {}, async () => ({
+            ok: false,
+            status,
+            json: async () => ({ ok: false, code, error: errorMsg }),
+          })),
+        (err) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, status);
+          assert.equal(err.code, code);
+          assert.equal(err.message, errorMsg);
+          return true;
+        }
+      );
+    }
   });
 });

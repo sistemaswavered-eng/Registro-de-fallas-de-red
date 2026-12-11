@@ -308,6 +308,13 @@ body {
   letter-spacing: -0.2px;
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
 .topbar-cta {
   padding: 10px 16px;
   border-radius: 10px;
@@ -426,6 +433,16 @@ body {
 
   .main {
     padding: 18px 16px 28px;
+  }
+}
+
+@media (max-width: 640px) {
+  .topbar-notif-label {
+    display: none;
+  }
+
+  .topbar-actions {
+    gap: 8px;
   }
 }
 

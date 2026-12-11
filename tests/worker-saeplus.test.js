@@ -1,0 +1,600 @@
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { HttpError } from '../worker/errors.js';
+import {
+  createSaePlusClient,
+  getSaePlusClient,
+  normalizeSaeOrder,
+  parseSlaFromColor,
+  resetSaePlusClients,
+} from '../worker/saePlusClient.js';
+
+function makeHeaders({ setCookies = [], contentType = 'application/json; charset=utf-8' } = {}) {
+  return {
+    get(name) {
+      if (String(name).toLowerCase() === 'content-type') return contentType;
+      if (String(name).toLowerCase() === 'set-cookie') return setCookies.join(', ');
+      return null;
+    },
+    getSetCookie() {
+      return [...setCookies];
+    },
+  };
+}
+
+function jsonResponse(payload, { status = 200, setCookies = [] } = {}) {
+  const bodyText = JSON.stringify(payload);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: makeHeaders({ setCookies, contentType: 'application/json; charset=utf-8' }),
+    text: async () => bodyText,
+    json: async () => payload,
+  };
+}
+
+function htmlResponse(html, { status = 200, setCookies = [] } = {}) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: makeHeaders({ setCookies, contentType: 'text/html; charset=utf-8' }),
+    text: async () => html,
+    json: async () => {
+      throw new SyntaxError('Unexpected token < in JSON');
+    },
+  };
+}
+
+function createSaeMock({
+  camposList = [
+    { data: 'nro_contrato', title: 'N° Abonado', mostrar: 't', sql: 'IMP002', tabla_campo: 'contrato' },
+    { data: 'nro_orden', title: 'Nro Orden', mostrar: 't', sql: 'IMP001', tabla_campo: 'ordenes' },
+    { data: 'calificacion', title: 'Calificación', mostrar: 'f', sql: 'IMP031', tabla_campo: 'ordenes' },
+  ],
+  rows = [
+    {
+      id_orden: 'ORD001',
+      nro_orden: 'WM1001',
+      nro_contrato: 'WM000100',
+      cliente: '  Abonado Demo Uno  ',
+      status_orden: 'CREADA',
+      nombre_tipo_orden: 'ORDEN DE SERVICIOS',
+      nombre_det_orden: 'REVISAR EQUIPO',
+      fecha_orden: '11/12/2026',
+      fecha_compromiso: '11/12/2026',
+      detalle_orden: '  Sin enlace en ONT  ',
+      nombre_franq: 'WAVE MGTA',
+      nombre_ciudad: 'PORLAMAR',
+      nombre_sector: 'CENTRO',
+      nombre_grupo: null,
+      nombre_razon: null,
+      tiempo_atencion: '24 horas',
+      tiempo_transcurrido: '4 horas',
+      histrech: 'f',
+      color: "<i style='color:#FCB322;' class='fa fa-circle fa-2x'></i>",
+    },
+  ],
+  recordsTotal = rows.length,
+  onDatatable,
+  onCampos,
+  onLogin,
+  delayDatatableMs = 0,
+} = {}) {
+  const calls = [];
+  let activeCalls = 0;
+  let maxConcurrent = 0;
+  let sessionValid = false;
+  let hasDevice = false;
+
+  const fetchImpl = async (url, opts = {}) => {
+    activeCalls += 1;
+    if (activeCalls > maxConcurrent) maxConcurrent = activeCalls;
+
+    try {
+      const parsedUrl = new URL(url);
+      const path = parsedUrl.pathname;
+      const method = String(opts.method || 'GET').toUpperCase();
+      const cookieHeader = String(opts.headers?.Cookie || opts.headers?.cookie || '');
+      const bodyStr = typeof opts.body === 'string' ? opts.body : String(opts.body || '');
+      const form = new URLSearchParams(bodyStr);
+      calls.push({ path, method, cookieHeader, headers: opts.headers || {}, form });
+
+      if (method === 'GET' && path === '/') {
+        sessionValid = true;
+        return htmlResponse('<html>login</html>', {
+          setCookies: [
+            'PHPSESSID=sess-1; path=/; HttpOnly; Secure; SameSite=Lax',
+            'Secure; HttpOnly; SameSite=Strict',
+          ],
+        });
+      }
+
+      if (method === 'POST' && path === '/Seguridad/cargador.php') {
+        assert.equal(form.get('data[accion]'), 'cargar_formulario');
+        assert.equal(form.get('data[form]'), 'login');
+        return htmlResponse('<form id="f1"></form>', {
+          setCookies: ['XSRF-TOKEN=xsrf-1; path=/; Secure; SameSite=Lax'],
+        });
+      }
+
+      if (method === 'POST' && path === '/controlador.php') {
+        const params = JSON.parse(form.get('parametros') || '[]');
+        assert.equal(params.length, 1);
+        const { clase, accion, datos } = params[0];
+
+        if (clase === 'Seguridad' && accion === 'iniciar_sesion') {
+          if (onLogin) {
+            const custom = await onLogin({ datos, cookieHeader, calls });
+            if (custom) return custom;
+          }
+          hasDevice = true;
+          return jsonResponse(
+            { success: true, retorno: { id_usuario: 'USR_DEMO' } },
+            { setCookies: ['id_dispositivo=dev_abc123; path=/; SameSite=Lax'] }
+          );
+        }
+
+        if (!sessionValid || !hasDevice || !cookieHeader.includes('id_dispositivo=')) {
+          return jsonResponse({ success: true, retorno: false });
+        }
+
+        if (clase === 'ordenes_tecnicos' && accion === 'cargar_campos_listado') {
+          if (onCampos) {
+            const custom = await onCampos({ datos, cookieHeader, calls });
+            if (custom) return custom;
+          }
+          return jsonResponse({ success: true, retorno: camposList });
+        }
+
+        if (clase === 'Seguridad' && accion === 'session_activa') {
+          return jsonResponse({ success: true, retorno: '12:00:00' });
+        }
+
+        throw new Error(`Unexpected action ${clase}.${accion}`);
+      }
+
+      if (method === 'POST' && path === '/controlador_datatable.php') {
+        if (delayDatatableMs > 0) {
+          await new Promise((r) => setTimeout(r, delayDatatableMs));
+        }
+        if (!sessionValid || !hasDevice || !cookieHeader.includes('id_dispositivo=')) {
+          return jsonResponse({ success: true, retorno: false, data: [] });
+        }
+        const dtDatos = JSON.parse(form.get('datos') || '{}');
+        if (onDatatable) {
+          const custom = await onDatatable({
+            dtDatos,
+            cookieHeader,
+            calls,
+            invalidateSession: () => {
+              sessionValid = false;
+              hasDevice = false;
+            },
+          });
+          if (custom) return custom;
+        }
+        return jsonResponse({
+          draw: 1,
+          recordsTotal,
+          recordsFiltered: String(recordsTotal),
+          data: rows,
+        });
+      }
+
+      throw new Error(`Unexpected request ${method} ${path}`);
+    } finally {
+      activeCalls -= 1;
+    }
+  };
+
+  return {
+    fetchImpl,
+    calls,
+    getMaxConcurrent: () => maxConcurrent,
+    invalidateSession: () => {
+      sessionValid = false;
+      hasDevice = false;
+    },
+  };
+}
+
+afterEach(() => {
+  resetSaePlusClients();
+});
+
+describe('worker/saePlusClient SLA & normalization', () => {
+  it('parseSlaFromColor maps known hex colors and rejects malformed or XSS input', () => {
+    assert.deepEqual(
+      parseSlaFromColor("<i style='color:#A9D86E;' class='fa fa-circle fa-2x'></i>"),
+      { code: 'ok', label: 'Con tiempo' }
+    );
+    assert.deepEqual(
+      parseSlaFromColor('<i style="color: #fcb322"></i>'),
+      { code: 'warning', label: 'Por vencer' }
+    );
+    assert.deepEqual(
+      parseSlaFromColor("<i style='color:#FF6C60;'></i>"),
+      { code: 'danger', label: 'Vencida' }
+    );
+    assert.deepEqual(parseSlaFromColor('<script>alert(1)</script>'), {
+      code: 'unknown',
+      label: 'Sin indicador',
+    });
+    assert.deepEqual(parseSlaFromColor(null), {
+      code: 'unknown',
+      label: 'Sin indicador',
+    });
+  });
+
+  it('normalizeSaeOrder trims fields, strips raw color HTML, and normalizes flags', () => {
+    const normalized = normalizeSaeOrder({
+      id_orden: ' WM_ID_1 ',
+      nro_orden: ' WM18778 ',
+      nro_contrato: ' WM001867 ',
+      cliente: '  <script>alert(1)</script>  ',
+      status_orden: ' CREADA ',
+      nombre_tipo_orden: ' ORDEN DE SERVICIOS ',
+      nombre_det_orden: ' SOPORTE ',
+      fecha_orden: '11/12/2026',
+      fecha_compromiso: '11/12/2026',
+      detalle_orden: '  Falla reportada  ',
+      nombre_franq: ' WAVE MGTA ',
+      nombre_ciudad: ' PORLAMAR ',
+      nombre_sector: ' CENTRO ',
+      nombre_grupo: null,
+      nombre_razon: undefined,
+      tiempo_atencion: '24 horas',
+      tiempo_transcurrido: '4 horas',
+      histrech: 't',
+      color: "<i style='color:#FF6C60;' class='fa fa-circle fa-2x'></i>",
+    });
+
+    assert.deepEqual(normalized, {
+      idOrden: 'WM_ID_1',
+      nroOrden: 'WM18778',
+      nroContrato: 'WM001867',
+      cliente: '<script>alert(1)</script>',
+      statusOrden: 'CREADA',
+      tipoOrden: 'ORDEN DE SERVICIOS',
+      detalleTipoOrden: 'SOPORTE',
+      fechaOrden: '11/12/2026',
+      fechaCompromiso: '11/12/2026',
+      observacion: 'Falla reportada',
+      franquicia: 'WAVE MGTA',
+      ciudad: 'PORLAMAR',
+      sector: 'CENTRO',
+      grupoTrabajo: '',
+      razon: '',
+      tiempoAtencion: '24 horas',
+      tiempoTranscurrido: '4 horas',
+      sla: 'danger',
+      slaLabel: 'Vencida',
+      hasRejections: true,
+    });
+    assert.equal('color' in normalized, false);
+  });
+});
+
+describe('worker/saePlusClient protocol, caching, and error guards', () => {
+  it('throws 503 SAE_NOT_CONFIGURED before making network calls when credentials are missing', async () => {
+    let called = false;
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: '',
+      password: '',
+      fetchImpl: async () => {
+        called = true;
+        return jsonResponse({});
+      },
+    });
+
+    await assert.rejects(
+      () => client.fetchAsignarImprimirOrdenes(),
+      (err) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.status, 503);
+        assert.equal(err.code, 'SAE_NOT_CONFIGURED');
+        return true;
+      }
+    );
+    assert.equal(called, false);
+  });
+
+  it('executes full login, loads ASIGNAR_IMPRIMIR_ORDEN columns, and fetches datatable orders', async () => {
+    const mock = createSaeMock();
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: mock.fetchImpl,
+      now: () => 1_700_000_000_000,
+    });
+
+    const result = await client.fetchAsignarImprimirOrdenes();
+    assert.equal(result.fromCache, false);
+    assert.equal(result.totalCount, 1);
+    assert.equal(result.returnedCount, 1);
+    assert.equal(result.truncated, false);
+    assert.equal(result.fetchedAt, new Date(1_700_000_000_000).toISOString());
+    assert.equal(result.orders[0].nroOrden, 'WM1001');
+    assert.equal(result.orders[0].sla, 'warning');
+    assert.equal(result.orders[0].slaLabel, 'Por vencer');
+
+    assert.equal(mock.calls.length, 5);
+    assert.deepEqual(
+      mock.calls.map((c) => `${c.method} ${c.path}`),
+      [
+        'GET /',
+        'POST /Seguridad/cargador.php',
+        'POST /controlador.php',
+        'POST /controlador.php',
+        'POST /controlador_datatable.php',
+      ]
+    );
+
+    const loginCall = mock.calls[2];
+    const loginParams = JSON.parse(loginCall.form.get('parametros'))[0];
+    const expectedMd5 = crypto.createHash('md5').update('DemoPassword123').digest('hex');
+    const expectedSha1 = crypto.createHash('sha1').update(expectedMd5).digest('hex');
+    assert.equal(loginParams.datos.login, 'DEMO_USER');
+    assert.equal(loginParams.datos.empresa, 'wave');
+    assert.equal(loginParams.datos.pass_key, expectedSha1);
+    assert.equal(loginParams.datos.key_to_sms, expectedMd5);
+    assert.equal(loginParams.datos.csrf_token, 'xsrf-1');
+
+    const dtCall = mock.calls[4];
+    assert.ok(dtCall.cookieHeader.includes('PHPSESSID=sess-1'));
+    assert.ok(dtCall.cookieHeader.includes('XSRF-TOKEN=xsrf-1'));
+    assert.ok(dtCall.cookieHeader.includes('id_dispositivo=dev_abc123'));
+    assert.equal(dtCall.cookieHeader.includes('Secure='), false);
+
+    const dtPayload = JSON.parse(dtCall.form.get('datos'));
+    assert.equal(dtPayload.clase, 'ordenes_tecnicos');
+    assert.equal(dtPayload.accion, 'LitsdoAsiganrImprimirOrden_new');
+    assert.equal(dtPayload.tipo_fecha, 'ORDEN');
+    assert.equal(dtPayload.length, 500);
+    assert.deepEqual(dtPayload.datos_tabla_c, [
+      { data: 'nro_contrato', sql: 'IMP002', tabla: 'contrato' },
+      { data: 'nro_orden', sql: 'IMP001', tabla: 'ordenes' },
+    ]);
+  });
+
+  it('coalesces concurrent calls, serves 45s cache, and bypasses cache only on forceRefresh', async () => {
+    let clock = 1_700_000_000_000;
+    const mock = createSaeMock({ delayDatatableMs: 25 });
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: mock.fetchImpl,
+      now: () => clock,
+    });
+
+    const [r1, r2] = await Promise.all([
+      client.fetchAsignarImprimirOrdenes(),
+      client.fetchAsignarImprimirOrdenes(),
+    ]);
+    assert.equal(mock.getMaxConcurrent(), 1);
+    assert.equal(mock.calls.filter((c) => c.path === '/controlador_datatable.php').length, 1);
+    assert.equal(r1.orders.length, 1);
+    assert.equal(r2.orders.length, 1);
+
+    clock += 10_000;
+    const cached = await client.fetchAsignarImprimirOrdenes();
+    assert.equal(cached.fromCache, true);
+    assert.equal(mock.calls.filter((c) => c.path === '/controlador_datatable.php').length, 1);
+
+    const forced = await client.fetchAsignarImprimirOrdenes({ forceRefresh: true });
+    assert.equal(forced.fromCache, false);
+    assert.equal(mock.calls.filter((c) => c.path === '/controlador_datatable.php').length, 2);
+    // Reuses existing session and cached columns (no re-login, no second cargar_campos_listado)
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, 1);
+  });
+
+  it('re-logins once when session expires on read, and never retries when iniciar_sesion fails', async () => {
+    let dtAttempt = 0;
+    const mock = createSaeMock({
+      onDatatable: ({ invalidateSession }) => {
+        dtAttempt += 1;
+        if (dtAttempt === 1) {
+          invalidateSession();
+          return jsonResponse({ success: true, retorno: false });
+        }
+        return null;
+      },
+    });
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: mock.fetchImpl,
+    });
+
+    const res = await client.fetchAsignarImprimirOrdenes();
+    assert.equal(res.orders.length, 1);
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, 2);
+
+    // Invalid credentials must NEVER auto-retry login
+    const badLoginMock = createSaeMock({
+      onLogin: () => jsonResponse({ success: false, error: 'Usuario o contraseña incorrecta' }),
+    });
+    const badClient = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'WrongPassword',
+      fetchImpl: badLoginMock.fetchImpl,
+    });
+    await assert.rejects(
+      () => badClient.fetchAsignarImprimirOrdenes(),
+      (err) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.status, 502);
+        assert.equal(err.code, 'SAE_AUTH_ERROR');
+        return true;
+      }
+    );
+    assert.equal(
+      badLoginMock.calls.filter(
+        (c) => c.path === '/controlador.php' && c.form.get('parametros')?.includes('iniciar_sesion')
+      ).length,
+      1
+    );
+  });
+
+  it('maps PHP Fatal Error HTML to 502 SAE_CONTRACT_ERROR without leaking server paths', async () => {
+    const mock = createSaeMock({
+      onDatatable: () =>
+        htmlResponse(
+          "<b>Fatal error</b>: Uncaught Exception: El método 'x' no existe in /var/www/html/saeplus/controlador.php:281"
+        ),
+    });
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: mock.fetchImpl,
+    });
+
+    await assert.rejects(
+      () => client.fetchAsignarImprimirOrdenes(),
+      (err) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.status, 502);
+        assert.equal(err.code, 'SAE_CONTRACT_ERROR');
+        assert.equal(err.message.includes('/var/www/html'), false);
+        return true;
+      }
+    );
+  });
+
+  it('getSaePlusClient reuses client instances per tenant+user key and resetSaePlusClients clears them', () => {
+    const env = {
+      SAE_BASE_URL: 'https://fibextelecom.saeplus.com',
+      SAE_EMPRESA: 'wave',
+      SAE_USER: 'demo_user',
+      SAE_PASSWORD: 'DemoPassword123',
+    };
+    const a = getSaePlusClient(env);
+    const b = getSaePlusClient(env);
+    assert.equal(a, b);
+    resetSaePlusClients();
+    const c = getSaePlusClient(env);
+    assert.notEqual(a, c);
+  });
+
+  it('uses max(orders.length, recordsTotal, recordsFiltered) to compute totalCount and truncated flag', async () => {
+    const mock = createSaeMock({
+      onDatatable: () =>
+        jsonResponse({
+          draw: 1,
+          recordsTotal: 1,
+          recordsFiltered: '250',
+          data: [
+            {
+              id_orden: 'ORD_TRUNC',
+              nro_orden: 'WM9999',
+              nro_contrato: 'WM0001',
+              cliente: 'Abonado Truncado',
+              status_orden: 'CREADA',
+              color: "<i style='color:#A9D86E;'></i>",
+            },
+          ],
+        }),
+    });
+
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: mock.fetchImpl,
+    });
+
+    const res = await client.fetchAsignarImprimirOrdenes();
+    assert.equal(res.totalCount, 250);
+    assert.equal(res.returnedCount, 1);
+    assert.equal(res.truncated, true);
+  });
+
+  it('aborts before iniciar_sesion when GET / fails or omits PHPSESSID, or when cargador.php returns 5xx', async () => {
+    const calls1 = [];
+    const clientNoCookie = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: async (url) => {
+        calls1.push(new URL(url).pathname);
+        return htmlResponse('<html>maintenance</html>', { status: 503, setCookies: [] });
+      },
+    });
+    await assert.rejects(
+      () => clientNoCookie.fetchAsignarImprimirOrdenes(),
+      (err) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.status, 502);
+        assert.equal(err.code, 'SAE_UPSTREAM_ERROR');
+        return true;
+      }
+    );
+    assert.deepEqual(calls1, ['/']);
+
+    const calls2 = [];
+    const clientNoSession = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: async (url) => {
+        calls2.push(new URL(url).pathname);
+        return htmlResponse('<html>ok without cookie</html>', { status: 200, setCookies: [] });
+      },
+    });
+    await assert.rejects(
+      () => clientNoSession.fetchAsignarImprimirOrdenes(),
+      (err) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.status, 502);
+        assert.equal(err.code, 'SAE_CONTRACT_ERROR');
+        return true;
+      }
+    );
+    assert.deepEqual(calls2, ['/']);
+
+    const calls3 = [];
+    const clientBadCargador = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: async (url) => {
+        const p = new URL(url).pathname;
+        calls3.push(p);
+        if (p === '/') {
+          return htmlResponse('<html>login</html>', {
+            status: 200,
+            setCookies: ['PHPSESSID=sess-ok; path=/; HttpOnly'],
+          });
+        }
+        return htmlResponse('Bad Gateway', { status: 502 });
+      },
+    });
+    await assert.rejects(
+      () => clientBadCargador.fetchAsignarImprimirOrdenes(),
+      (err) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.status, 502);
+        assert.equal(err.code, 'SAE_UPSTREAM_ERROR');
+        return true;
+      }
+    );
+    assert.deepEqual(calls3, ['/', '/Seguridad/cargador.php']);
+  });
+});

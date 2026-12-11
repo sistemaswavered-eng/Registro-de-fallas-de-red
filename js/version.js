@@ -1,5 +1,5 @@
 (function () {
-  var VERSION = '46';
+  var VERSION = '49';
   try {
     if (localStorage.getItem('nocMovil_theme') === 'dark') {
       document.documentElement.setAttribute('data-theme', 'dark');

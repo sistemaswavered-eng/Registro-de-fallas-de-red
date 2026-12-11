@@ -32,4 +32,10 @@ return [
 
     // Orígenes permitidos para CORS (usa ['*'] en desarrollo o dominios específicos en producción)
     'cors_allowed_origins' => ['*'],
+
+    // Configuración de SaePlus (solo lectura para sección NOC; definir localmente sin subir al repositorio)
+    'sae_base_url' => 'https://fibextelecom.saeplus.com',
+    'sae_empresa' => 'wave',
+    'sae_user' => '',
+    'sae_password' => '',
 ];

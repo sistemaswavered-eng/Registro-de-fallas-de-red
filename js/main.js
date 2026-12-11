@@ -21,6 +21,7 @@ import {
   showNewEventsBanner,
 } from './ui/liveView.js';
 import { initMultiselect, populateOlts } from './ui/multiselect.js';
+import { initNocView, startNocPolling } from './ui/nocView.js';
 import {
   fillDefaultDateTime,
   handleEstadoChange,
@@ -28,6 +29,7 @@ import {
   populateCatalogSelects,
 } from './ui/registerView.js';
 import { initSheetModal, openSheet } from './ui/sheetModal.js';
+import { playNotificationSound } from './ui/sound.js';
 import { initTheme } from './ui/theme.js';
 import {
   initTicketView,
@@ -38,6 +40,7 @@ import {
 
 const PAGE_TITLES = {
   live: 'Centro de reportes',
+  noc: 'NOC · Órdenes técnicas',
   new: 'Gestión de reportes',
   ticket: 'Tickets',
   cierre: 'Cierre de jornada',
@@ -86,6 +89,10 @@ function navigateTo(pageName) {
   const titleEl = $('topbarTitle');
   if (titleEl && PAGE_TITLES[pageName]) {
     titleEl.textContent = PAGE_TITLES[pageName];
+  }
+
+  if (pageName === 'noc') {
+    startNocPolling();
   }
 
   if (pageName === 'cierre') {
@@ -186,6 +193,7 @@ export async function sync(full = false, { manual = full } = {}) {
     if (nuevas.length) {
       const latest = nuevas[nuevas.length - 1];
       showNewEventsBanner(nuevas);
+      void playNotificationSound();
       showToast(`${latest.id} · ticket generado`, 'bell');
     }
 
@@ -264,6 +272,9 @@ export function bootstrap() {
   });
 
   initTicketView();
+  initNocView({
+    onNavigateToNoc: () => navigateTo('noc'),
+  });
   initCierreView();
   initExportView();
   initGestionView({
@@ -299,6 +310,7 @@ export function bootstrap() {
     clearInterval(pollTimerId);
   }
   pollTimerId = setInterval(() => sync(false), POLL_INTERVAL_MS);
+  startNocPolling();
 }
 
 if (typeof document !== 'undefined') {

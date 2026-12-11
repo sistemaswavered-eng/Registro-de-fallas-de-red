@@ -13,6 +13,7 @@ require_once $srcDir . '/CatalogRepository.php';
 require_once $srcDir . '/RegistroRepository.php';
 require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
+require_once $srcDir . '/SaePlusClient.php';
 require_once $srcDir . '/Router.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -71,7 +72,7 @@ try {
         $scriptName = (string) ($_SERVER['SCRIPT_NAME'] ?? '/api/index.php');
         $path = Router::normalizePath($requestUri, $scriptName);
 
-        $pdo = Database::createPdo($config);
+        $pdo = $path === '/noc/ordenes' ? null : Database::createPdo($config);
         $response = Router::dispatch($method, $path, $_GET, $body, $pdo, $config);
 
         $sendJson($response['status'], $response['body']);

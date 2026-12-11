@@ -1,0 +1,686 @@
+import { NOC_POLL_INTERVAL_MS } from '../config.js';
+import { escapeHtml } from '../domain/formatters.js';
+import {
+  computeNocOrderStats,
+  extractNocFilterOptions,
+  filterNocOrders,
+  filterNocScopedOrders,
+  formatNocOrderSummary,
+  sortNocOrdersNewestFirst,
+} from '../domain/nocOrders.js';
+import { fetchNocOrdenes } from '../services/api.js';
+import { store } from '../state/store.js';
+import { $, copyText, showToast } from './dom.js';
+import { renderIcon } from './icons.js';
+import { playNotificationSound } from './sound.js';
+
+const NOC_PAGE_STEP = 25;
+
+let orders = [];
+let totalCount = 0;
+let truncated = false;
+let fetchedAt = '';
+let lastSyncMs = 0;
+let lastError = '';
+let isLoading = false;
+let pollTimerId = null;
+let docListenersBound = false;
+
+let hasBaseline = false;
+let seenOrderIds = new Set();
+let unreadOrders = [];
+
+let slaFilter = '';
+let franqFilter = '';
+let tipoFilter = '';
+let searchQuery = '';
+let visibleLimit = NOC_PAGE_STEP;
+let selectedOrderId = '';
+
+let fetchOrdersFn = fetchNocOrdenes;
+let activePollIntervalMs = NOC_POLL_INTERVAL_MS;
+let onNavigateToNocFn = null;
+let playSoundFn = playNotificationSound;
+
+function getOrderKey(order) {
+  return String(order?.idOrden || order?.nroOrden || '').trim();
+}
+
+function getSlaIcon(sla) {
+  if (sla === 'ok') return 'check-circle';
+  if (sla === 'warning') return 'clock';
+  if (sla === 'danger') return 'alert-triangle';
+  return 'activity';
+}
+
+function getSlaStatusClass(sla) {
+  if (sla === 'ok') return 'finalizacion';
+  if (sla === 'warning') return 'inicio';
+  if (sla === 'danger') return 'danger';
+  return 'actualizacion';
+}
+
+function syncFilterSelect(selectEl, values, activeValue, allLabel) {
+  if (!selectEl) return '';
+  const validSet = new Set(values);
+  const nextValue = validSet.has(activeValue) ? activeValue : '';
+
+  selectEl.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = allLabel;
+  selectEl.appendChild(allOpt);
+
+  for (const val of values) {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = val;
+    selectEl.appendChild(opt);
+  }
+
+  selectEl.value = nextValue;
+  return nextValue;
+}
+
+function syncNocTabs() {
+  document.querySelectorAll('#nocChips .filter-btn').forEach((btn) => {
+    btn.classList.toggle('active', (btn.dataset.nocSla || '') === slaFilter);
+  });
+}
+
+function updateNocTabCounts(stats) {
+  const map = {
+    '': stats.total,
+    ok: stats.ok,
+    warning: stats.warning,
+    danger: stats.danger,
+  };
+  document.querySelectorAll('#nocChips [data-noc-count]').forEach((el) => {
+    const key = el.dataset.nocCount ?? '';
+    el.textContent = String(map[key] ?? 0);
+  });
+}
+
+function renderNocKpiCards(stats) {
+  const container = $('nocKpiGrid');
+  if (!container) return;
+
+  const cards = [
+    { sla: '', icon: 'clipboard-list', dark: false, value: stats.total, label: 'Total órdenes' },
+    { sla: 'ok', icon: 'check-circle', dark: false, value: stats.ok, label: 'Con tiempo' },
+    { sla: 'warning', icon: 'clock', dark: false, value: stats.warning, label: 'Por vencer' },
+    { sla: 'danger', icon: 'alert-triangle', dark: true, value: stats.danger, label: 'Vencidas' },
+  ];
+
+  container.innerHTML = cards
+    .map((card) => {
+      const isSelected = slaFilter === card.sla;
+      return `<button type="button" class="kpi-card ${isSelected ? 'active' : ''}" data-noc-kpi="${escapeHtml(card.sla)}">
+        <div class="kpi-top">
+          <span class="kpi-icon ${card.dark ? 'kpi-icon--dark' : ''}">${renderIcon(card.icon, 'icon-lg')}</span>
+          <span class="kpi-arrow">${renderIcon('chevron-right', 'icon-sm')}</span>
+        </div>
+        <div class="kpi-value">${card.value}</div>
+        <div class="kpi-label">${escapeHtml(card.label)}</div>
+      </button>`;
+    })
+    .join('');
+}
+
+function updateNocSyncInfo() {
+  const infoEl = $('nocSyncInfo');
+  if (!infoEl) return;
+
+  if (isLoading && !orders.length) {
+    infoEl.textContent = 'Consultando SaePlus…';
+    return;
+  }
+  if (!fetchedAt) {
+    infoEl.textContent = lastError ? 'Sin sincronizar con SaePlus' : 'Listo para sincronizar';
+    return;
+  }
+
+  const timeLabel = new Date(fetchedAt).toLocaleTimeString('es-VE');
+  const truncSuffix = truncated ? ` · Mostrando ${orders.length} de ${totalCount}` : '';
+  infoEl.textContent = `Actualizado ${timeLabel} · ${orders.length} órdenes (auto cada 60s)${truncSuffix}`;
+}
+
+function updateNocBanner() {
+  const banner = $('nocBanner');
+  if (!banner) return;
+
+  if (lastError && orders.length > 0) {
+    banner.className = 'banner warn show';
+    banner.innerHTML = `<span class="banner-inner">${renderIcon('alert-triangle', 'icon-sm')}<span><b>No se pudo actualizar SaePlus:</b> ${escapeHtml(lastError)}. Mostrando la última lista sincronizada.</span></span><button type="button" class="btn-action btn-update" data-action="noc-retry">${renderIcon('refresh', 'icon-xs')}Reintentar</button>`;
+    return;
+  }
+
+  banner.className = 'banner';
+  banner.innerHTML = '';
+}
+
+function setNotifPanelOpen(isOpen) {
+  const panel = $('nocNotifPanel');
+  const btn = $('btnNocNotif');
+  if (panel) panel.classList.toggle('show', Boolean(isOpen));
+  if (btn) btn.setAttribute('aria-expanded', String(Boolean(isOpen)));
+}
+
+export function renderNocNotifications() {
+  const badge = $('nocNotifBadge');
+  const clearBtn = $('btnNocNotifClear');
+  const listEl = $('nocNotifList');
+  const count = unreadOrders.length;
+
+  if (badge) {
+    badge.textContent = String(count);
+    badge.classList.toggle('is-hidden', count === 0);
+  }
+  if (clearBtn) {
+    clearBtn.classList.toggle('is-hidden', count === 0);
+  }
+  if (!listEl) return;
+
+  if (count === 0) {
+    listEl.innerHTML = '<div class="notif-empty">Sin órdenes nuevas por ahora.</div>';
+    return;
+  }
+
+  listEl.innerHTML = unreadOrders
+    .slice(0, 25)
+    .map((order) => {
+      const key = escapeHtml(getOrderKey(order));
+      const dotClass = getSlaStatusClass(order.sla);
+      const title = `${order.nroOrden || '—'} · ${order.cliente || order.nroContrato || 'Orden NOC'}`;
+      const sub = [order.grupoTrabajo || 'Sin asignar', order.tipoOrden, order.observacion]
+        .filter(Boolean)
+        .join(' · ');
+      return `<button type="button" class="notif-item" data-notif-order="${key}">
+        <span class="notif-item-dot ${dotClass}"></span>
+        <span class="notif-item-body">
+          <div class="notif-item-title">${escapeHtml(title)}</div>
+          <div class="notif-item-sub">${escapeHtml(sub || 'Nueva orden asignada al NOC')}</div>
+        </span>
+      </button>`;
+    })
+    .join('');
+}
+
+export function getNocUnreadOrders() {
+  return [...unreadOrders];
+}
+
+function renderNocRow(order) {
+  const statusClass = getSlaStatusClass(order.sla);
+  const iconName = getSlaIcon(order.sla);
+  const orderIdAttr = escapeHtml(getOrderKey(order));
+  const isSelected = selectedOrderId && selectedOrderId === getOrderKey(order);
+  const locationText = [order.franquicia, order.ciudad, order.sector].filter(Boolean).join(' · ');
+  const obsPreview = order.observacion
+    ? `<div class="noc-obs-preview" title="${escapeHtml(order.observacion)}">${escapeHtml(order.observacion)}</div>`
+    : '';
+
+  const metaParts = [];
+  if (order.nroContrato) metaParts.push(`<span>Abonado: <b>${escapeHtml(order.nroContrato)}</b></span>`);
+  if (order.cliente) metaParts.push(`<span>${escapeHtml(order.cliente)}</span>`);
+  if (locationText) metaParts.push(`<span>Ubicación: ${escapeHtml(locationText)}</span>`);
+  if (order.hasRejections) metaParts.push('<span class="badge dup">Con rechazos</span>');
+
+  const tipoLabel = [order.tipoOrden, order.detalleTipoOrden].filter(Boolean).join(' · ') || '—';
+  const grupoLabel = order.grupoTrabajo || 'Sin asignar';
+  const tiempoText = escapeHtml(order.tiempoTranscurrido || '—');
+
+  return `<div class="noc-row ${isSelected ? 'selected' : ''}" data-noc-order="${orderIdAttr}">
+    <div class="report-main-cell">
+      <div class="report-icon-box ${statusClass}">${renderIcon(iconName, 'icon-sm')}</div>
+      <div class="report-main-text">
+        <div class="report-title-line">
+          <span class="ticket-id">${escapeHtml(order.nroOrden || '—')}</span>
+          <span class="report-title">${escapeHtml(tipoLabel)}</span>
+        </div>
+        <div class="report-sub">${metaParts.join('')}</div>
+        ${obsPreview}
+      </div>
+    </div>
+    <div class="report-node" title="${escapeHtml(grupoLabel)}">${escapeHtml(grupoLabel)}</div>
+    <div>
+      <span class="status-pill ${statusClass}">
+        <span class="status-dot"></span>
+        <span>${escapeHtml(order.slaLabel || 'Sin indicador')}</span>
+      </span>
+      <div class="noc-status-sub">${escapeHtml(order.statusOrden || '—')}</div>
+    </div>
+    <div class="report-date">
+      <div>${tiempoText}</div>
+      ${order.fechaOrden ? `<div class="noc-status-sub">${escapeHtml(order.fechaOrden)}</div>` : ''}
+    </div>
+    <div class="row-actions">
+      <button type="button" class="btn-action btn-ticket" data-action="noc-detail" data-noc-order="${orderIdAttr}">
+        ${renderIcon('search', 'icon-xs')}Ver detalle
+      </button>
+    </div>
+  </div>`;
+}
+
+export function renderNocOrders() {
+  const stats = computeNocOrderStats(orders);
+  updateNocTabCounts(stats);
+  renderNocKpiCards(stats);
+  syncNocTabs();
+  updateNocSyncInfo();
+  updateNocBanner();
+
+  const { franquicias, tipos } = extractNocFilterOptions(orders);
+  franqFilter = syncFilterSelect($('nocFranq'), franquicias, franqFilter, 'Todas las franquicias');
+  tipoFilter = syncFilterSelect($('nocTipo'), tipos, tipoFilter, 'Todos los tipos');
+
+  const query = $('nocSearch') ? $('nocSearch').value : searchQuery;
+  searchQuery = query;
+
+  const filtered = filterNocOrders(orders, {
+    sla: slaFilter,
+    franquicia: franqFilter,
+    tipo: tipoFilter,
+    query,
+  });
+
+  const subtitle = $('nocSubtitle');
+  if (subtitle) {
+    subtitle.textContent = `${filtered.length} de ${orders.length} órdenes`;
+  }
+
+  const listEl = $('nocList');
+  if (!listEl) return;
+
+  if (orders.length === 0 && isLoading) {
+    listEl.innerHTML = '<div class="empty">Cargando órdenes técnicas desde SaePlus…</div>';
+    return;
+  }
+
+  if (orders.length === 0 && lastError) {
+    listEl.innerHTML = `<div class="empty noc-error-state">
+      <div>No se pudieron cargar las órdenes de SaePlus: <b>${escapeHtml(lastError)}</b></div>
+      <div class="mt-md">
+        <button type="button" class="btn btn-compact" data-action="noc-retry">
+          ${renderIcon('refresh', 'icon-xs')}<span>Reintentar</span>
+        </button>
+      </div>
+    </div>`;
+    return;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<div class="empty">Sin órdenes para mostrar con los filtros actuales.</div>';
+    return;
+  }
+
+  const head = `<div class="noc-head">
+    <span>Orden / Cliente</span>
+    <span>Grupo</span>
+    <span>SLA / Estado</span>
+    <span>Tiempo</span>
+    <span>Acción</span>
+  </div>`;
+
+  const visible = filtered.slice(0, visibleLimit);
+  const rowsHtml = visible.map(renderNocRow).join('');
+  const moreHtml =
+    filtered.length > visibleLimit
+      ? `<div class="panel-more-wrap"><button type="button" class="btn ghost w-full" data-action="noc-more">Ver más (${filtered.length - visibleLimit})</button></div>`
+      : '';
+  const footerHtml = `<div class="panel-footer"><span>Mostrando <b>${visible.length}</b> de <b>${filtered.length}</b> órdenes</span></div>`;
+
+  listEl.innerHTML = head + rowsHtml + moreHtml + footerHtml;
+}
+
+export function closeNocOrderDetail() {
+  $('nocDetailModal')?.classList.remove('show');
+}
+
+export function openNocOrderDetail(orderKey) {
+  const cleanKey = String(orderKey ?? '').trim();
+  const order = orders.find((o) => getOrderKey(o) === cleanKey);
+  if (!order) return false;
+
+  selectedOrderId = cleanKey;
+  renderNocOrders();
+
+  const titleEl = $('nocModalTitle');
+  const subtitleEl = $('nocModalSubtitle');
+  const metaEl = $('nocModalMeta');
+  const obsEl = $('nocModalObs');
+
+  if (titleEl) {
+    titleEl.textContent = `Orden · ${order.nroOrden || order.idOrden}`;
+  }
+  if (subtitleEl) {
+    subtitleEl.textContent = `${[order.tipoOrden, order.detalleTipoOrden].filter(Boolean).join(' · ') || 'Orden técnica'} · ${order.slaLabel || 'Sin indicador'}`;
+  }
+
+  if (metaEl) {
+    const items = [
+      ['N° Orden', order.nroOrden || '—'],
+      ['N° Abonado', order.nroContrato || '—'],
+      ['Cliente', order.cliente || '—'],
+      ['Estado', order.statusOrden || '—'],
+      ['SLA', order.slaLabel || '—'],
+      ['Franquicia', order.franquicia || '—'],
+      ['Ciudad / Zona', order.ciudad || '—'],
+      ['Barrio / Sector', order.sector || '—'],
+      ['Grupo trabajo', order.grupoTrabajo || 'Sin asignar'],
+      ['Fecha creación', order.fechaOrden || '—'],
+      ['Fecha compromiso', order.fechaCompromiso || '—'],
+      ['Tiempo atención', order.tiempoAtencion || '—'],
+      ['Tiempo transcurrido', order.tiempoTranscurrido || '—'],
+      ['Razón', order.razon || '—'],
+    ];
+
+    metaEl.innerHTML = items
+      .map(
+        ([label, value]) => `<div class="noc-meta-item">
+          <div class="noc-meta-label">${escapeHtml(label)}</div>
+          <div class="noc-meta-value">${escapeHtml(value)}</div>
+        </div>`
+      )
+      .join('');
+  }
+
+  if (obsEl) {
+    obsEl.textContent = order.observacion || 'Sin observación registrada.';
+  }
+
+  $('nocDetailModal')?.classList.add('show');
+  return true;
+}
+
+function setRefreshButtonBusy(busy) {
+  const btn = $('btnNocRefresh');
+  if (!btn) return;
+  btn.disabled = busy;
+}
+
+function trackOrderNotifications(scopedOrders) {
+  if (!hasBaseline) {
+    hasBaseline = true;
+    seenOrderIds = new Set(scopedOrders.map(getOrderKey).filter(Boolean));
+    renderNocNotifications();
+    return;
+  }
+
+  const newOnes = [];
+  for (const order of scopedOrders) {
+    const key = getOrderKey(order);
+    if (key && !seenOrderIds.has(key)) {
+      seenOrderIds.add(key);
+      newOnes.push(order);
+    }
+  }
+
+  if (newOnes.length > 0) {
+    const existingKeys = new Set(unreadOrders.map(getOrderKey));
+    const dedupedNew = newOnes.filter((o) => !existingKeys.has(getOrderKey(o)));
+    unreadOrders = [...dedupedNew, ...unreadOrders];
+    const latest = newOnes[0];
+    void playSoundFn();
+    showToast(
+      newOnes.length === 1
+        ? `Nueva orden NOC: ${latest.nroOrden || latest.idOrden}`
+        : `${newOnes.length} nuevas órdenes NOC`,
+      'bell'
+    );
+  }
+
+  renderNocNotifications();
+}
+
+export async function loadNocOrders({ manual = false, forceRefresh = false } = {}) {
+  if (isLoading) return false;
+
+  isLoading = true;
+  setRefreshButtonBusy(true);
+  updateNocSyncInfo();
+  if (!orders.length) {
+    renderNocOrders();
+  }
+
+  try {
+    const res = await fetchOrdersFn(store.apiBaseUrl, { refresh: forceRefresh });
+    const rawOrders = Array.isArray(res?.data) ? res.data : [];
+    const scopedOrders = sortNocOrdersNewestFirst(filterNocScopedOrders(rawOrders));
+    orders = scopedOrders;
+    totalCount = scopedOrders.length;
+    truncated = Boolean(res?.truncated);
+    fetchedAt = String(res?.fetchedAt || new Date().toISOString());
+    lastSyncMs = Date.now();
+    lastError = '';
+    isLoading = false;
+    trackOrderNotifications(scopedOrders);
+    renderNocOrders();
+    if (manual) {
+      showToast(`NOC actualizado · ${orders.length} orden(es)`, 'check-circle');
+    }
+    return true;
+  } catch (err) {
+    lastError = err instanceof Error && err.message ? err.message : 'Error al consultar SaePlus';
+    isLoading = false;
+    renderNocOrders();
+    if (manual) {
+      showToast(lastError, 'alert-triangle');
+    }
+    return false;
+  } finally {
+    isLoading = false;
+    setRefreshButtonBusy(false);
+    updateNocSyncInfo();
+  }
+}
+
+export function stopNocPolling() {
+  if (pollTimerId !== null) {
+    clearInterval(pollTimerId);
+    pollTimerId = null;
+  }
+}
+
+export function startNocPolling() {
+  const stale = lastSyncMs === 0 || Date.now() - lastSyncMs >= activePollIntervalMs;
+  if (stale && !isLoading) {
+    void loadNocOrders({ manual: false, forceRefresh: false });
+  } else {
+    renderNocOrders();
+  }
+
+  if (pollTimerId === null) {
+    pollTimerId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      if (!isLoading) {
+        void loadNocOrders({ manual: false, forceRefresh: false });
+      }
+    }, activePollIntervalMs);
+  }
+}
+
+export function resetNocViewState() {
+  stopNocPolling();
+  orders = [];
+  totalCount = 0;
+  truncated = false;
+  fetchedAt = '';
+  lastSyncMs = 0;
+  lastError = '';
+  isLoading = false;
+  hasBaseline = false;
+  seenOrderIds = new Set();
+  unreadOrders = [];
+  slaFilter = '';
+  franqFilter = '';
+  tipoFilter = '';
+  searchQuery = '';
+  visibleLimit = NOC_PAGE_STEP;
+  selectedOrderId = '';
+  fetchOrdersFn = fetchNocOrdenes;
+  activePollIntervalMs = NOC_POLL_INTERVAL_MS;
+  onNavigateToNocFn = null;
+  playSoundFn = playNotificationSound;
+  setNotifPanelOpen(false);
+  renderNocNotifications();
+}
+
+function applySlaFilter(nextSla) {
+  slaFilter = nextSla;
+  visibleLimit = NOC_PAGE_STEP;
+  renderNocOrders();
+}
+
+export function initNocView({
+  fetchOrdersImpl = fetchNocOrdenes,
+  pollIntervalMs = NOC_POLL_INTERVAL_MS,
+  onNavigateToNoc = null,
+  playSoundImpl = playNotificationSound,
+} = {}) {
+  fetchOrdersFn = fetchOrdersImpl;
+  activePollIntervalMs = Number(pollIntervalMs) > 0 ? Number(pollIntervalMs) : NOC_POLL_INTERVAL_MS;
+  onNavigateToNocFn = typeof onNavigateToNoc === 'function' ? onNavigateToNoc : null;
+  playSoundFn = typeof playSoundImpl === 'function' ? playSoundImpl : playNotificationSound;
+
+  renderNocNotifications();
+
+  $('nocSearch')?.addEventListener('input', (event) => {
+    searchQuery = event.target.value || '';
+    visibleLimit = NOC_PAGE_STEP;
+    renderNocOrders();
+  });
+
+  $('nocFranq')?.addEventListener('change', (event) => {
+    franqFilter = event.target.value || '';
+    visibleLimit = NOC_PAGE_STEP;
+    renderNocOrders();
+  });
+
+  $('nocTipo')?.addEventListener('change', (event) => {
+    tipoFilter = event.target.value || '';
+    visibleLimit = NOC_PAGE_STEP;
+    renderNocOrders();
+  });
+
+  $('nocChips')?.addEventListener('click', (event) => {
+    const btn = event.target.closest('.filter-btn');
+    if (!btn) return;
+    applySlaFilter(btn.dataset.nocSla || '');
+  });
+
+  $('nocKpiGrid')?.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-noc-kpi]');
+    if (!btn) return;
+    applySlaFilter(btn.dataset.nocKpi || '');
+  });
+
+  $('btnNocRefresh')?.addEventListener('click', () => {
+    void loadNocOrders({ manual: true, forceRefresh: true });
+  });
+
+  $('nocBanner')?.addEventListener('click', (event) => {
+    const actionEl = event.target.closest('[data-action]');
+    if (actionEl?.dataset.action === 'noc-retry') {
+      void loadNocOrders({ manual: true, forceRefresh: true });
+    }
+  });
+
+  $('nocList')?.addEventListener('click', (event) => {
+    const actionEl = event.target.closest('[data-action]');
+    if (actionEl?.dataset.action === 'noc-retry') {
+      void loadNocOrders({ manual: true, forceRefresh: true });
+      return;
+    }
+
+    if (actionEl?.dataset.action === 'noc-more') {
+      visibleLimit += NOC_PAGE_STEP;
+      renderNocOrders();
+      return;
+    }
+
+    const orderTarget = event.target.closest('[data-noc-order]');
+    if (orderTarget) {
+      openNocOrderDetail(orderTarget.dataset.nocOrder);
+    }
+  });
+
+  $('btnNocNotif')?.addEventListener('click', (event) => {
+    event.stopPropagation?.();
+    const isOpen = $('nocNotifPanel')?.classList.contains('show');
+    setNotifPanelOpen(!isOpen);
+  });
+
+  $('btnNocNotifClear')?.addEventListener('click', () => {
+    unreadOrders = [];
+    renderNocNotifications();
+  });
+
+  $('btnNocNotifGoNoc')?.addEventListener('click', () => {
+    setNotifPanelOpen(false);
+    onNavigateToNocFn?.();
+  });
+
+  $('nocNotifList')?.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-notif-order]');
+    if (!item) return;
+    const key = item.dataset.notifOrder;
+    unreadOrders = unreadOrders.filter((o) => getOrderKey(o) !== key);
+    renderNocNotifications();
+    setNotifPanelOpen(false);
+    onNavigateToNocFn?.();
+    openNocOrderDetail(key);
+  });
+
+  const modal = $('nocDetailModal');
+  modal?.addEventListener('click', (event) => {
+    if (event.target === modal) {
+      closeNocOrderDetail();
+    }
+  });
+
+  $('btnCloseNocModal')?.addEventListener('click', closeNocOrderDetail);
+  $('btnCloseNocModalFooter')?.addEventListener('click', closeNocOrderDetail);
+  $('btnCopyNocOrder')?.addEventListener('click', () => {
+    const order = orders.find((o) => getOrderKey(o) === selectedOrderId);
+    if (order) {
+      copyText(formatNocOrderSummary(order));
+    }
+  });
+
+  if (!docListenersBound && typeof document !== 'undefined') {
+    docListenersBound = true;
+    document.addEventListener('click', (event) => {
+      const wrap = $('nocNotifWrap');
+      if (
+        $('nocNotifPanel')?.classList.contains('show') &&
+        wrap &&
+        !wrap.contains(event.target)
+      ) {
+        setNotifPanelOpen(false);
+      }
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        if ($('nocDetailModal')?.classList.contains('show')) {
+          closeNocOrderDetail();
+        }
+        if ($('nocNotifPanel')?.classList.contains('show')) {
+          setNotifPanelOpen(false);
+        }
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (
+        document.visibilityState !== 'hidden' &&
+        pollTimerId !== null &&
+        !isLoading &&
+        Date.now() - lastSyncMs >= activePollIntervalMs
+      ) {
+        void loadNocOrders({ manual: false, forceRefresh: false });
+      }
+    });
+  }
+}
