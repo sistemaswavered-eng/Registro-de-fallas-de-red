@@ -2,12 +2,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   EXPORT_COLUMNS,
+  CIERRE_EXPORT_COLUMNS,
   sortExportRecordsDescending,
   filterExportRecords,
   escapeCsvCell,
   buildCsv,
   buildJson,
   buildExportFilename,
+  buildCierresCsv,
+  buildCierresJson,
+  buildCierresExportFilename,
 } from '../js/domain/export.js';
 
 describe('export domain logic', () => {
@@ -262,6 +266,77 @@ describe('export domain logic', () => {
     assert.deepEqual(
       decFiltered.map((r) => r.id),
       ['EV-I-0000011']
+    );
+  });
+
+  it('builds UTF-8 BOM semicolon CSV for cierres with nested resumen values', () => {
+    assert.deepEqual(
+      CIERRE_EXPORT_COLUMNS.map((c) => c.label),
+      [
+        'ID',
+        'Turno',
+        'Fecha',
+        'Fecha ISO',
+        'Hora',
+        'Analista',
+        'Proveedor',
+        'Antenas',
+        'Adicional',
+        'Total Eventos',
+        'Activos',
+        'Finalizados',
+        'Mensaje Completo',
+        'Creado',
+      ]
+    );
+
+    const csv = buildCierresCsv([
+      {
+        id: 'cierre-1',
+        turno: 'Diurno',
+        fecha: '11/12/2026',
+        fechaIso: '2026-12-11',
+        hora: '18:00:00',
+        analistaNombre: 'David Moro',
+        proveedor: 'N/D',
+        antenas: 'Sin novedad',
+        adicional: 'Nota; con punto y coma',
+        resumen: { totalEventos: 4, activos: 1, finalizados: 3 },
+        mensajeCompleto: 'Linea 1\nLinea "2"',
+        createdAt: '2026-12-11T18:00:00.000Z',
+      },
+    ]);
+
+    assert.ok(csv.startsWith('\uFEFF'));
+    const lines = csv.slice(1).split('\r\n');
+    assert.equal(lines.length, 2);
+    assert.equal(
+      lines[0],
+      'ID;Turno;Fecha;Fecha ISO;Hora;Analista;Proveedor;Antenas;Adicional;Total Eventos;Activos;Finalizados;Mensaje Completo;Creado'
+    );
+    assert.equal(
+      lines[1],
+      'cierre-1;Diurno;11/12/2026;2026-12-11;18:00:00;David Moro;N/D;Sin novedad;"Nota; con punto y coma";4;1;3;"Linea 1\nLinea ""2""";2026-12-11T18:00:00.000Z'
+    );
+  });
+
+  it('builds cierres JSON payload and filter-aware filenames', () => {
+    const jsonText = buildCierresJson(
+      [{ id: 'cierre-1', fechaIso: '2026-12-11' }],
+      { month: '2026-12', date: '2026-12-11', exportedAt: '2026-12-11T19:00:00.000Z' }
+    );
+    const parsed = JSON.parse(jsonText);
+    assert.equal(parsed.exportedAt, '2026-12-11T19:00:00.000Z');
+    assert.equal(parsed.month, '2026-12');
+    assert.equal(parsed.date, '2026-12-11');
+    assert.equal(parsed.count, 1);
+    assert.equal(parsed.cierres[0].id, 'cierre-1');
+
+    assert.equal(buildCierresExportFilename('csv'), 'cierres_jornada.csv');
+    assert.equal(buildCierresExportFilename('json', { month: '2026-11' }), 'cierres_jornada_2026-11.json');
+    assert.equal(
+      buildCierresExportFilename('csv', { month: '2026-11', date: '2026-12-11' }),
+      'cierres_jornada_2026-12-11.csv'
     );
   });
 });

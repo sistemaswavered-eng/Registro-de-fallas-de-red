@@ -79,10 +79,6 @@
         <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
       </symbol>
-      <symbol id="icon-mail" viewBox="0 0 24 24">
-        <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
-        <polyline points="22,6 12,13 2,6" />
-      </symbol>
       <symbol id="icon-bell" viewBox="0 0 24 24">
         <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
         <path d="M13.73 21a2 2 0 0 1-3.46 0" />
@@ -550,15 +546,11 @@
           <div class="acts">
             <button type="button" class="btn ghost big" id="btnGuardarCierre">
               <svg class="icon" aria-hidden="true"><use href="#icon-save"></use></svg>
-              <span>Guardar cierre en MySQL</span>
+              <span>Guardar cierre</span>
             </button>
             <button type="button" class="btn wa big" id="btnCopiarCierre">
               <svg class="icon" aria-hidden="true"><use href="#icon-copy"></use></svg>
               <span>Copiar WhatsApp</span>
-            </button>
-            <button type="button" class="btn mail big" id="btnCorreoCierre">
-              <svg class="icon" aria-hidden="true"><use href="#icon-mail"></use></svg>
-              <span>Abrir correo</span>
             </button>
           </div>
         </div>
@@ -570,7 +562,8 @@
         </div>
 
         <div class="panel-card panel-card--padded export-card">
-          <div class="form-grid form-grid--compact">
+          <h2 class="panel-title">Exportar reportes</h2>
+          <div class="form-grid form-grid--compact mt-md">
             <div>
               <label for="eScope">ALCANCE DE DATOS</label>
               <select id="eScope">
@@ -602,6 +595,33 @@
               <span>Descargar CSV (Excel)</span>
             </button>
             <button type="button" class="btn ghost big" id="btnExportJson">
+              <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
+              <span>Descargar JSON</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="panel-card panel-card--padded export-card mt-lg">
+          <h2 class="panel-title">Cierres de jornada</h2>
+          <div class="form-grid form-grid--compact mt-md">
+            <div>
+              <label for="eCierreMonth">FILTRAR POR MES</label>
+              <select id="eCierreMonth" aria-label="Filtrar cierres por mes">
+                <option value="">Todos los meses</option>
+              </select>
+            </div>
+            <div>
+              <label for="eCierreDate">FECHA ESPECÍFICA <small>(opcional)</small></label>
+              <input type="date" id="eCierreDate" aria-label="Filtrar cierres por fecha específica">
+            </div>
+          </div>
+          <div class="export-summary" id="eCierreSummary">Todos los cierres de jornada guardados listos para descargar.</div>
+          <div class="acts">
+            <button type="button" class="btn big" id="btnExportCierresCsv">
+              <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
+              <span>Descargar CSV (Excel)</span>
+            </button>
+            <button type="button" class="btn ghost big" id="btnExportCierresJson">
               <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
               <span>Descargar JSON</span>
             </button>
@@ -746,10 +766,6 @@
         <button type="button" class="btn wa" id="btnCopyTicket">
           <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-copy"></use></svg>
           <span>Copiar WhatsApp</span>
-        </button>
-        <button type="button" class="btn mail" id="btnMailTicket">
-          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-mail"></use></svg>
-          <span>Enviar correo</span>
         </button>
         <button type="button" class="btn ghost" id="btnCloseTicketFooter">Cerrar</button>
       </div>

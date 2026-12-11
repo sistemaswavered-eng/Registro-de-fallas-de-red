@@ -1,4 +1,3 @@
-import { MAIL_TO } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
 import { formatMonthLabel } from '../domain/records.js';
 import { renderIcon } from './icons.js';
@@ -47,11 +46,6 @@ export function copyText(text) {
   } else {
     fallbackCopy(text);
   }
-}
-
-export function openMailto(subject, body) {
-  location.href = `mailto:${MAIL_TO}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  showToast('Correo abierto', 'mail');
 }
 
 /**
@@ -109,4 +103,19 @@ export function syncMonthSelectOptions(
   const nextValue = validValues.has(selectedValue) ? selectedValue : '';
   selectEl.value = nextValue;
   return nextValue;
+}
+
+/**
+ * Triggers a client-side file download from an in-memory string payload.
+ */
+export function triggerDownload(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

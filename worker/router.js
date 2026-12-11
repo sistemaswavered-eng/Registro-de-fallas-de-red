@@ -1,5 +1,6 @@
 import {
   HttpError,
+  applyCorsHeaders,
   errorPayload,
   jsonResponse,
   parseJsonObject,
@@ -26,7 +27,7 @@ import {
   getRegistroStats,
   listRegistros,
 } from './registroRepository.js';
-import { createCierre, listCierres } from './cierreRepository.js';
+import { createCierre, exportCierresJson, listCierres } from './cierreRepository.js';
 
 const STATIC_ROUTES = {
   '/health': ['GET'],
@@ -38,6 +39,7 @@ const STATIC_ROUTES = {
   '/next-id': ['GET'],
   '/registros': ['GET', 'POST'],
   '/cierres': ['GET', 'POST'],
+  '/cierres/export': ['GET'],
 };
 
 const D1_CAPABILITIES = {
@@ -47,7 +49,7 @@ const D1_CAPABILITIES = {
   hasClientUid: true,
   hasFechaActualizacion: true,
   hasObservacionActualizacion: true,
-  hasCierresTable: true,
+  hasCierresTable: false,
   hasCorrelativoSeq: true,
   equipoDescMaxLength: 150,
   coordenadasMaxLength: null,
@@ -270,11 +272,26 @@ async function dispatchApi(request, env, routePath, query) {
     };
   }
 
+  if (routePath === '/cierres/export') {
+    const month = readScalarString(query.month ?? null, 'month');
+    const exported = await exportCierresJson(env?.CIERRES_KV, {
+      month: month !== '' ? month : null,
+    });
+    return {
+      status: 200,
+      rawText: exported.content,
+      extraHeaders: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${exported.filename}"`,
+      },
+    };
+  }
+
   if (routePath === '/cierres') {
     if (method === 'GET') {
       const limit = parseOptionalPositiveLimit(query.limit ?? null, 30);
       const month = readScalarString(query.month ?? null, 'month');
-      const result = await listCierres(db, {
+      const result = await listCierres(env?.CIERRES_KV, {
         limit,
         month: month !== '' ? month : null,
       });
@@ -290,7 +307,7 @@ async function dispatchApi(request, env, routePath, query) {
     }
 
     const body = await readBody();
-    const created = await createCierre(db, body);
+    const created = await createCierre(env?.CIERRES_KV, db, body);
     return {
       status: 201,
       body: {
@@ -329,6 +346,14 @@ export async function handleApiRequest(request, env) {
         durationMs: Date.now() - startedAt,
       })
     );
+    if (typeof res.rawText === 'string') {
+      const headers = new Headers({
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        ...(res.extraHeaders || {}),
+      });
+      applyCorsHeaders(headers, corsOrigin);
+      return new Response(res.rawText, { status: res.status, headers });
+    }
     return jsonResponse(res.body, { status: res.status, corsOrigin });
   } catch (err) {
     if (err instanceof HttpError) {

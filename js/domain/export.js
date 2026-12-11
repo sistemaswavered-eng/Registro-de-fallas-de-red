@@ -113,3 +113,69 @@ export function buildExportFilename(scope, extension, date = new Date(), month =
   const scopeLabel = scope === 'all' ? 'historial' : 'consolidado';
   return `noc-wave-fallas-${scopeLabel}-${periodPart}.${extension}`;
 }
+
+export const CIERRE_EXPORT_COLUMNS = [
+  { key: 'id', label: 'ID' },
+  { key: 'turno', label: 'Turno' },
+  { key: 'fecha', label: 'Fecha' },
+  { key: 'fechaIso', label: 'Fecha ISO' },
+  { key: 'hora', label: 'Hora' },
+  { key: 'analistaNombre', label: 'Analista' },
+  { key: 'proveedor', label: 'Proveedor' },
+  { key: 'antenas', label: 'Antenas' },
+  { key: 'adicional', label: 'Adicional' },
+  { key: 'totalEventos', label: 'Total Eventos', getValue: (c) => c?.resumen?.totalEventos ?? '' },
+  { key: 'activos', label: 'Activos', getValue: (c) => c?.resumen?.activos ?? '' },
+  { key: 'finalizados', label: 'Finalizados', getValue: (c) => c?.resumen?.finalizados ?? '' },
+  { key: 'mensajeCompleto', label: 'Mensaje Completo' },
+  { key: 'createdAt', label: 'Creado' },
+];
+
+/**
+ * Builds a UTF-8 BOM CSV string for saved shift closings (Spanish Excel semicolon delimiter).
+ */
+export function buildCierresCsv(cierres = [], { delimiter = ';' } = {}) {
+  const header = CIERRE_EXPORT_COLUMNS.map((col) => escapeCsvCell(col.label, delimiter)).join(delimiter);
+  const lines = cierres.map((cierre) =>
+    CIERRE_EXPORT_COLUMNS.map((col) => {
+      const value = col.getValue ? col.getValue(cierre) : (cierre?.[col.key] ?? '');
+      return escapeCsvCell(value, delimiter);
+    }).join(delimiter)
+  );
+  return `\uFEFF${[header, ...lines].join('\r\n')}`;
+}
+
+/**
+ * Serializes saved shift closings with export metadata to formatted JSON.
+ */
+export function buildCierresJson(
+  cierres = [],
+  { month = null, date = null, exportedAt = new Date().toISOString() } = {}
+) {
+  return JSON.stringify(
+    {
+      exportedAt,
+      month: month || null,
+      date: date || null,
+      count: cierres.length,
+      cierres,
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Generates a filter-aware filename for exported shift closings.
+ */
+export function buildCierresExportFilename(extension, { month = '', date = '' } = {}) {
+  const cleanDate = String(date ?? '').trim();
+  if (/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(cleanDate)) {
+    return `cierres_jornada_${cleanDate}.${extension}`;
+  }
+  const cleanMonth = String(month ?? '').trim();
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(cleanMonth)) {
+    return `cierres_jornada_${cleanMonth}.${extension}`;
+  }
+  return `cierres_jornada.${extension}`;
+}

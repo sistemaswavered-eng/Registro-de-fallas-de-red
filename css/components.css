@@ -762,15 +762,6 @@ textarea {
   background: var(--btn-primary-hover);
 }
 
-.btn.mail {
-  background: var(--btn-secondary-bg);
-  color: var(--btn-primary-text);
-}
-
-.btn.mail:hover {
-  background: var(--btn-secondary-hover);
-}
-
 .btn.ghost {
   background: transparent;
   border: 1px solid var(--border-strong);

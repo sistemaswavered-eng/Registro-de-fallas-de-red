@@ -89,11 +89,7 @@ export function errorPayload(status, message, code = null, details = {}) {
   return { status, body };
 }
 
-export function jsonResponse(body, { status = 200, corsOrigin = null } = {}) {
-  const headers = new Headers({
-    'Cache-Control': 'no-store, no-cache, must-revalidate',
-  });
-
+export function applyCorsHeaders(headers, corsOrigin) {
   if (corsOrigin !== null && corsOrigin !== '') {
     headers.set('Access-Control-Allow-Origin', corsOrigin);
     headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
@@ -102,6 +98,14 @@ export function jsonResponse(body, { status = 200, corsOrigin = null } = {}) {
       headers.set('Vary', 'Origin');
     }
   }
+}
+
+export function jsonResponse(body, { status = 200, corsOrigin = null } = {}) {
+  const headers = new Headers({
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+  });
+
+  applyCorsHeaders(headers, corsOrigin);
 
   if (status === 204) {
     return new Response(null, { status: 204, headers });

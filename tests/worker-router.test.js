@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createD1Mock } from './helpers/d1Mock.js';
+import { createD1Mock, createKvMock } from './helpers/d1Mock.js';
 import worker from '../worker/index.js';
 
 function makeRequest(urlPath, { method = 'GET', body, origin = 'https://noc.example' } = {}) {
@@ -17,9 +17,11 @@ function makeRequest(urlPath, { method = 'GET', body, origin = 'https://noc.exam
 describe('worker/router and worker/index integration', () => {
   it('handles /api/health, /api/catalogs CRUD, /api/stats, /api/next-id, /api/registros, and /api/cierres', async () => {
     const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const kv = createKvMock();
     const assetCalls = [];
     const env = {
       DB: db,
+      CIERRES_KV: kv,
       CORS_ALLOWED_ORIGINS: '*',
       ASSETS: {
         async fetch(req) {
@@ -51,7 +53,7 @@ describe('worker/router and worker/index integration', () => {
         hasClientUid: true,
         hasFechaActualizacion: true,
         hasObservacionActualizacion: true,
-        hasCierresTable: true,
+        hasCierresTable: false,
         hasCorrelativoSeq: true,
         equipoDescMaxLength: 150,
         coordenadasMaxLength: null,
@@ -183,7 +185,7 @@ describe('worker/router and worker/index integration', () => {
       assert.equal(statsRes.status, 200);
       assert.equal((await statsRes.json()).data.finalizacion, 1);
 
-      // /api/cierres
+      // /api/cierres (KV JSON) & /api/cierres/export
       const postCierre = await worker.fetch(
         makeRequest('/api/cierres', {
           method: 'POST',
@@ -198,10 +200,24 @@ describe('worker/router and worker/index integration', () => {
         env
       );
       assert.equal(postCierre.status, 201);
+      const postCierreBody = await postCierre.json();
+      assert.equal(postCierreBody.storage, 'kv-json');
 
       const getCierres = await worker.fetch(makeRequest('/api/cierres?month=2026-12'), env);
       assert.equal(getCierres.status, 200);
-      assert.equal((await getCierres.json()).data.length, 1);
+      const getCierresBody = await getCierres.json();
+      assert.equal(getCierresBody.storage, 'kv-json');
+      assert.equal(getCierresBody.data.length, 1);
+
+      const exportCierresRes = await worker.fetch(makeRequest('/api/cierres/export?month=2026-12'), env);
+      assert.equal(exportCierresRes.status, 200);
+      assert.equal(
+        exportCierresRes.headers.get('Content-Disposition'),
+        'attachment; filename="cierres_jornada_2026-12.json"'
+      );
+      const exportedJson = JSON.parse(await exportCierresRes.text());
+      assert.equal(exportedJson.total, 1);
+      assert.equal(exportedJson.cierres[0].mensajeCompleto, 'Cierre OK');
 
       // OPTIONS, 404, 405, INVALID_JSON
       const optRes = await worker.fetch(makeRequest('/api/registros', { method: 'OPTIONS' }), env);

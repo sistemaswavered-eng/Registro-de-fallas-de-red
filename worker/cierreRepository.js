@@ -2,6 +2,8 @@ import { HttpError } from './errors.js';
 import { nowCaracasSql } from './mappers.js';
 import { readScalarString, resolveAnalistaId, utf8Length } from './catalogRepository.js';
 
+const CIERRES_KV_KEY = 'cierres_jornada.json';
+
 function isValidCalendarDate(year, month, day) {
   if (month < 1 || month > 12 || day < 1 || day > 31) return false;
   const dt = new Date(Date.UTC(year, month - 1, day));
@@ -47,6 +49,20 @@ export function normalizeFechaIso(fecha, fallbackCreatedAt = '') {
   }
 
   return '';
+}
+
+function assertKvBound(kv) {
+  if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') {
+    throw new HttpError(500, 'Almacenamiento KV de cierres no configurado', 'KV_NOT_BOUND');
+  }
+}
+
+function validateMonthFilter(month) {
+  const cleanMonth = month !== null && month !== undefined ? String(month).trim() : '';
+  if (cleanMonth !== '' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(cleanMonth)) {
+    throw new HttpError(400, 'El parámetro month es inválido', 'INVALID_FILTER');
+  }
+  return cleanMonth;
 }
 
 function assertMaxLength(value, maxLength, label) {
@@ -95,23 +111,15 @@ function normalizeEventos(rawEventos) {
   });
 }
 
-function parseJsonColumn(raw, fallback) {
-  if (typeof raw !== 'string' || raw.trim() === '') return fallback;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return fallback;
-  }
-}
-
-function mapCierreRow(row) {
-  const dbId = Number(row.id);
-  const fecha = String(row.fecha ?? '');
-  const createdAt = String(row.created_at ?? '');
-  const fechaIso = String(row.fecha_iso ?? '') || normalizeFechaIso(fecha, createdAt);
-  const eventosRaw = parseJsonColumn(row.eventos_json, []);
-  const eventos = Array.isArray(eventosRaw) ? eventosRaw : [];
-  const resumenParsed = parseJsonColumn(row.resumen_json, null);
+function normalizeEntry(item) {
+  const fecha = String(item?.fecha ?? '');
+  const createdAt = String(item?.createdAt ?? '');
+  const fechaIso = String(item?.fechaIso ?? '') || normalizeFechaIso(fecha, createdAt);
+  const eventos = Array.isArray(item?.eventos) ? item.eventos : [];
+  const resumenRaw =
+    item?.resumen && typeof item.resumen === 'object' && !Array.isArray(item.resumen)
+      ? item.resumen
+      : {};
 
   let activos = 0;
   let finalizados = 0;
@@ -123,72 +131,120 @@ function mapCierreRow(row) {
     }
   }
 
-  const resumen =
-    resumenParsed && typeof resumenParsed === 'object' && !Array.isArray(resumenParsed)
-      ? {
-          totalEventos:
-            resumenParsed.totalEventos !== undefined ? Number(resumenParsed.totalEventos) : eventos.length,
-          activos: resumenParsed.activos !== undefined ? Number(resumenParsed.activos) : activos,
-          finalizados: resumenParsed.finalizados !== undefined ? Number(resumenParsed.finalizados) : finalizados,
-        }
-      : { totalEventos: eventos.length, activos, finalizados };
+  const dbIdRaw = item?.dbId;
+  const dbId =
+    dbIdRaw !== null && dbIdRaw !== undefined && dbIdRaw !== '' && Number.isFinite(Number(dbIdRaw))
+      ? Math.trunc(Number(dbIdRaw))
+      : null;
+
+  const analistaIdRaw = item?.analistaId;
+  const analistaId =
+    analistaIdRaw !== null &&
+    analistaIdRaw !== undefined &&
+    analistaIdRaw !== '' &&
+    Number.isFinite(Number(analistaIdRaw))
+      ? Math.trunc(Number(analistaIdRaw))
+      : null;
 
   return {
-    id: dbId,
+    id: item?.id ?? '',
     dbId,
-    turno: String(row.turno ?? ''),
+    turno: String(item?.turno ?? ''),
     fecha,
     fechaIso,
-    hora: String(row.hora ?? ''),
-    analistaId:
-      row.analista_id !== null && row.analista_id !== undefined && row.analista_id !== ''
-        ? Number(row.analista_id)
-        : null,
-    analistaNombre: String(row.analista_nombre ?? ''),
-    proveedor: String(row.proveedor ?? ''),
-    antenas: String(row.antenas ?? ''),
-    adicional: String(row.adicional ?? ''),
+    hora: String(item?.hora ?? ''),
+    analistaId,
+    analistaNombre: String(item?.analistaNombre ?? ''),
+    proveedor: String(item?.proveedor ?? ''),
+    antenas: String(item?.antenas ?? ''),
+    adicional: String(item?.adicional ?? ''),
     eventos,
-    resumen,
-    mensajeCompleto: String(row.mensaje_completo ?? ''),
+    resumen: {
+      totalEventos:
+        resumenRaw.totalEventos !== undefined ? Number(resumenRaw.totalEventos) : eventos.length,
+      activos: resumenRaw.activos !== undefined ? Number(resumenRaw.activos) : activos,
+      finalizados: resumenRaw.finalizados !== undefined ? Number(resumenRaw.finalizados) : finalizados,
+    },
+    mensajeCompleto: String(item?.mensajeCompleto ?? ''),
     createdAt,
   };
 }
 
-export async function listCierres(db, { limit = 30, month = null } = {}) {
-  const cleanMonth = month !== null && month !== undefined ? String(month).trim() : '';
-  if (cleanMonth !== '' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(cleanMonth)) {
-    throw new HttpError(400, 'El parámetro month es inválido', 'INVALID_FILTER');
+function sortEntriesNewestFirst(entries) {
+  return [...entries].sort((a, b) => {
+    const ca = String(a.createdAt ?? '');
+    const cb = String(b.createdAt ?? '');
+    if (ca !== cb) return cb.localeCompare(ca);
+
+    const fa = String(a.fechaIso ?? '');
+    const fb = String(b.fechaIso ?? '');
+    if (fa !== fb) return fb.localeCompare(fa);
+
+    const ha = String(a.hora ?? '');
+    const hb = String(b.hora ?? '');
+    if (ha !== hb) return hb.localeCompare(ha);
+
+    return String(b.id ?? '').localeCompare(String(a.id ?? ''));
+  });
+}
+
+function generateCierreId(createdAt) {
+  const stamp = createdAt.replace(/[-:]/g, '').replace(' ', '-');
+  const bytes = new Uint8Array(3);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `cierre-${stamp}-${hex}`;
+}
+
+async function readAllCierres(kv) {
+  assertKvBound(kv);
+  const raw = await kv.get(CIERRES_KV_KEY, 'text');
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    return [];
   }
 
+  let decoded;
+  try {
+    decoded = JSON.parse(String(raw));
+  } catch {
+    throw new HttpError(500, 'Archivo JSON de cierres dañado', 'CORRUPT_JSON_STORE');
+  }
+
+  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded) || !Array.isArray(decoded.cierres)) {
+    throw new HttpError(500, 'Archivo JSON de cierres dañado', 'CORRUPT_JSON_STORE');
+  }
+
+  const normalized = decoded.cierres
+    .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+    .map(normalizeEntry);
+
+  return sortEntriesNewestFirst(normalized);
+}
+
+function filterEntriesByMonth(entries, cleanMonth) {
+  if (cleanMonth === '') return entries;
+  return entries.filter((entry) => {
+    const fechaIso = entry.fechaIso || normalizeFechaIso(entry.fecha, entry.createdAt);
+    return fechaIso !== '' && fechaIso.slice(0, 7) === cleanMonth;
+  });
+}
+
+export async function listCierres(kv, { limit = 30, month = null } = {}) {
+  const cleanMonth = validateMonthFilter(month);
   const safeLimit = Math.max(1, Math.min(200, Number(limit) || 30));
-
-  let sql =
-    "SELECT c.id, c.turno, c.fecha, c.fecha_iso, c.hora, c.analista_id, " +
-    "COALESCE(c.analista_nombre, a.nombre, '') AS analista_nombre, " +
-    'c.proveedor, c.antenas, c.adicional, c.eventos_json, c.resumen_json, c.mensaje_completo, c.created_at ' +
-    'FROM cierres_jornada c ' +
-    'LEFT JOIN analistas a ON a.id = c.analista_id';
-
-  const params = [];
-  if (cleanMonth !== '') {
-    sql += ' WHERE c.fecha_iso LIKE ?';
-    params.push(`${cleanMonth}-%`);
-  }
-
-  sql += ' ORDER BY c.created_at DESC, c.fecha_iso DESC, c.id DESC LIMIT ?';
-  params.push(safeLimit);
-
-  const { results } = await db.prepare(sql).bind(...params).all();
+  const allEntries = await readAllCierres(kv);
+  const filtered = filterEntriesByMonth(allEntries, cleanMonth);
 
   return {
-    data: (results || []).map(mapCierreRow),
+    data: filtered.slice(0, safeLimit),
     migrationRequired: false,
-    storage: 'd1',
+    storage: 'kv-json',
   };
 }
 
-export async function createCierre(db, input, nowDate = new Date()) {
+export async function createCierre(kv, db, input, nowDate = new Date()) {
+  assertKvBound(kv);
+
   const turno = readScalarString(input?.turno, 'turno');
   const fecha = readScalarString(input?.fecha, 'fecha');
   const hora = readScalarString(input?.hora, 'hora');
@@ -228,11 +284,14 @@ export async function createCierre(db, input, nowDate = new Date()) {
     assertMaxLength(analistaNombre, 100, 'Analista');
   }
 
-  const analistaId = await resolveAnalistaId(db, analistaIdInput, analistaNombre);
-  if (analistaId !== null && analistaNombre === '') {
-    const found = await db.prepare('SELECT nombre FROM analistas WHERE id = ? LIMIT 1').bind(analistaId).first();
-    if (found && String(found.nombre ?? '').trim() !== '') {
-      analistaNombre = String(found.nombre).trim();
+  let analistaId = null;
+  if (db) {
+    analistaId = await resolveAnalistaId(db, analistaIdInput, analistaNombre);
+    if (analistaId !== null && analistaNombre === '') {
+      const found = await db.prepare('SELECT nombre FROM analistas WHERE id = ? LIMIT 1').bind(analistaId).first();
+      if (found && String(found.nombre ?? '').trim() !== '') {
+        analistaNombre = String(found.nombre).trim();
+      }
     }
   }
 
@@ -248,57 +307,64 @@ export async function createCierre(db, input, nowDate = new Date()) {
       activos += 1;
     }
   }
-  const resumen = {
-    totalEventos: eventos.length,
-    activos,
-    finalizados,
+
+  const entry = normalizeEntry({
+    id: generateCierreId(createdAt),
+    dbId: null,
+    turno,
+    fecha,
+    fechaIso,
+    hora,
+    analistaId,
+    analistaNombre,
+    proveedor,
+    antenas,
+    adicional,
+    eventos,
+    resumen: {
+      totalEventos: eventos.length,
+      activos,
+      finalizados,
+    },
+    mensajeCompleto,
+    createdAt,
+  });
+
+  const existing = await readAllCierres(kv);
+  const nextEntries = sortEntriesNewestFirst([entry, ...existing]);
+  const payload = {
+    version: 1,
+    updatedAt: createdAt,
+    cierres: nextEntries,
   };
 
-  const insertRes = await db
-    .prepare(
-      'INSERT INTO cierres_jornada ' +
-        '(turno, fecha, fecha_iso, hora, analista_id, analista_nombre, proveedor, antenas, adicional, eventos_json, resumen_json, mensaje_completo, created_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    )
-    .bind(
-      turno,
-      fecha,
-      fechaIso,
-      hora,
-      analistaId,
-      analistaNombre !== '' ? analistaNombre : null,
-      proveedor,
-      antenas,
-      adicional,
-      JSON.stringify(eventos),
-      JSON.stringify(resumen),
-      mensajeCompleto,
-      createdAt
-    )
-    .run();
-
-  const dbId = Number(insertRes?.meta?.last_row_id ?? 0);
+  await kv.put(CIERRES_KV_KEY, `${JSON.stringify(payload, null, 2)}\n`);
 
   return {
-    id: dbId,
+    id: entry.id,
     persisted: true,
-    storage: 'd1',
-    data: {
-      id: dbId,
-      dbId,
-      turno,
-      fecha,
-      fechaIso,
-      hora,
-      analistaId,
-      analistaNombre,
-      proveedor,
-      antenas,
-      adicional,
-      eventos,
-      resumen,
-      mensajeCompleto,
-      createdAt,
-    },
+    storage: 'kv-json',
+    data: entry,
+  };
+}
+
+export async function exportCierresJson(kv, { month = null } = {}, nowDate = new Date()) {
+  const cleanMonth = validateMonthFilter(month);
+  const allEntries = await readAllCierres(kv);
+  const filtered = filterEntriesByMonth(allEntries, cleanMonth);
+
+  const filename = cleanMonth !== '' ? `cierres_jornada_${cleanMonth}.json` : CIERRES_KV_KEY;
+  const payload = {
+    version: 1,
+    exportedAt: nowCaracasSql(nowDate),
+    month: cleanMonth || null,
+    total: filtered.length,
+    cierres: filtered,
+  };
+
+  return {
+    filename,
+    content: `${JSON.stringify(payload, null, 2)}\n`,
+    count: filtered.length,
   };
 }

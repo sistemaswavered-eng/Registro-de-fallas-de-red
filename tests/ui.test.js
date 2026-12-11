@@ -443,13 +443,17 @@ function createMockDocument() {
     ['btnCierreNone', 'button'],
     ['btnGuardarCierre', 'button'],
     ['btnCopiarCierre', 'button'],
-    ['btnCorreoCierre', 'button'],
     ['eScope', 'select'],
     ['eStatus', 'select'],
     ['eMonth', 'select'],
     ['eSummary', 'div'],
     ['btnExportCsv', 'button'],
     ['btnExportJson', 'button'],
+    ['eCierreMonth', 'select'],
+    ['eCierreDate', 'input'],
+    ['eCierreSummary', 'div'],
+    ['btnExportCierresCsv', 'button'],
+    ['btnExportCierresJson', 'button'],
     ['sheet', 'div'],
     ['sTitle', 'h3'],
     ['sBase', 'div'],
@@ -478,7 +482,6 @@ function createMockDocument() {
     ['btnCloseTicketModal', 'button'],
     ['btnCloseTicketFooter', 'button'],
     ['btnCopyTicket', 'button'],
-    ['btnMailTicket', 'button'],
     ['gTabs', 'div'],
     ['gSectionTitle', 'h2'],
     ['gSectionSubtitle', 'p'],
@@ -766,7 +769,14 @@ describe('index.html MySQL UI integration', () => {
     assert.doesNotMatch(html, /cfgFeed/);
     assert.doesNotMatch(html, /cfgAtomic/);
 
-    assert.match(html, /<span>Guardar cierre en MySQL<\/span>/);
+    assert.match(html, /<span>Guardar cierre(?: en MySQL)?<\/span>/);
+    assert.match(html, /id="eCierreMonth"/);
+    assert.match(html, /id="eCierreDate"/);
+    assert.match(html, /id="eCierreSummary"/);
+    assert.match(html, /id="btnExportCierresCsv"/);
+    assert.match(html, /id="btnExportCierresJson"/);
+    assert.doesNotMatch(html, /id="gCierreMonth"|id="gCierreDate"/);
+    assert.doesNotMatch(html, /btnCorreoCierre|btnMailTicket|icon-mail|Abrir correo|Enviar correo/i);
     assert.doesNotMatch(html, /Drive|script\.google|SPREADSHEET_ID/i);
   });
 });
@@ -1593,6 +1603,18 @@ describe('gestionView catalog management CRUD', () => {
       equipos: [],
       tiposFalla: [],
     });
+    applySyncedRows([
+      {
+        dbId: 901,
+        id: 'EV-I-0000901',
+        estado: 'INICIO',
+        fecha: '2026-11-28',
+        hora: '10:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Noviembre',
+      },
+    ]);
 
     initGestionView();
     openGestionAddModal('analistas');
@@ -1805,5 +1827,131 @@ describe('monthly filters across Vista General, Tickets, and Exportar Datos', ()
     await mockDoc.getElementById('eMonth').dispatchEvent('change');
     assert.match(mockDoc.getElementById('eSummary').textContent, /^1 evento\(s\) consolidado\(s\)/);
     assert.match(mockDoc.getElementById('eSummary').textContent, new RegExp(formatMonthLabel(prevMonth)));
+  });
+
+  it('exports cierres in CSV and JSON from Exportar Datos filtered by month (#eCierreMonth) or specific date (#eCierreDate)', async () => {
+    applySyncedRows([
+      {
+        dbId: 901,
+        id: 'EV-I-0000901',
+        estado: 'INICIO',
+        fecha: '2026-11-28',
+        hora: '10:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Noviembre',
+      },
+    ]);
+
+    initExportView();
+
+    assert.equal(
+      mockDoc.getElementById('eCierreSummary').textContent,
+      'Todos los cierres de jornada guardados listos para descargar.'
+    );
+
+    const fetchedUrls = [];
+    globalThis.fetch = async (url) => {
+      fetchedUrls.push(url);
+      if (url.includes('month=2026-11')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            storage: 'kv-json',
+            data: [
+              {
+                id: 'cierre-nov',
+                turno: 'Diurno',
+                fecha: '28/11/2026',
+                fechaIso: '2026-11-28',
+                hora: '18:00:00',
+                analistaNombre: 'David Moro',
+                proveedor: 'N/D',
+                antenas: 'Sin novedad',
+                adicional: 'Sin novedad',
+                resumen: { totalEventos: 2, activos: 1, finalizados: 1 },
+                mensajeCompleto: 'CIERRE NOVIEMBRE',
+                createdAt: '2026-11-28T18:00:00.000Z',
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          storage: 'kv-json',
+          data: [
+            {
+              id: 'cierre-dic-10',
+              turno: 'Diurno',
+              fecha: '10/12/2026',
+              fechaIso: '2026-12-10',
+              hora: '18:00:00',
+              mensajeCompleto: 'CIERRE 10 DIC',
+            },
+            {
+              id: 'cierre-dic-11',
+              turno: 'Nocturno',
+              fecha: '11/12/2026',
+              fechaIso: '2026-12-11',
+              hora: '22:00:00',
+              mensajeCompleto: 'CIERRE 11 DIC',
+            },
+          ],
+        }),
+      };
+    };
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origCreateElement = mockDoc.createElement;
+    let downloadedBlob = null;
+    let downloadedAnchor = null;
+    URL.createObjectURL = (blob) => {
+      downloadedBlob = blob;
+      return 'blob:mock-export-cierre-url';
+    };
+    mockDoc.createElement = (tag) => {
+      const el = origCreateElement(tag);
+      if (tag === 'a') downloadedAnchor = el;
+      return el;
+    };
+
+    try {
+      // 1. Filter by month and download CSV
+      mockDoc.getElementById('eCierreDate').value = '';
+      mockDoc.getElementById('eCierreMonth').value = '2026-11';
+      await mockDoc.getElementById('eCierreMonth').dispatchEvent('change');
+      assert.match(mockDoc.getElementById('eCierreSummary').textContent, /Noviembre 2026/);
+
+      await mockDoc.getElementById('btnExportCierresCsv').click();
+      assert.match(fetchedUrls[0], /api\/cierres\?limit=200&month=2026-11/);
+      assert.equal(downloadedAnchor?.download, 'cierres_jornada_2026-11.csv');
+      const novCsv = await downloadedBlob.text();
+      assert.ok(novCsv.includes(';Turno;Fecha;'));
+      assert.match(novCsv, /cierre-nov;Diurno;28\/11\/2026;2026-11-28;18:00:00;David Moro/);
+      assert.match(mockDoc.getElementById('toast').innerHTML, /Exportados 1 cierre\(s\) en CSV/);
+
+      // 2. Filter by specific date and download JSON
+      mockDoc.getElementById('eCierreDate').value = '2026-12-11';
+      await mockDoc.getElementById('eCierreDate').dispatchEvent('change');
+      assert.match(mockDoc.getElementById('eCierreSummary').textContent, /2026-12-11/);
+
+      await mockDoc.getElementById('btnExportCierresJson').click();
+      assert.match(fetchedUrls[1], /api\/cierres\?limit=200&month=2026-12/);
+      assert.equal(downloadedAnchor?.download, 'cierres_jornada_2026-12-11.json');
+      const decJson = JSON.parse(await downloadedBlob.text());
+      assert.equal(decJson.date, '2026-12-11');
+      assert.equal(decJson.count, 1);
+      assert.equal(decJson.cierres[0].id, 'cierre-dic-11');
+      assert.match(mockDoc.getElementById('toast').innerHTML, /Exportados 1 cierre\(s\) en JSON/);
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      mockDoc.createElement = origCreateElement;
+    }
   });
 });

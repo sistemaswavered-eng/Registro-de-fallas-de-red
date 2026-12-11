@@ -7,7 +7,7 @@ import {
   prepareTicketEvents,
 } from '../domain/records.js';
 import { getConsolidated, store } from '../state/store.js';
-import { $, copyText, openMailto, syncMonthSelectOptions } from './dom.js';
+import { $, copyText, syncMonthSelectOptions } from './dom.js';
 import { renderIcon } from './icons.js';
 
 const TICKET_PAGE_STEP = 8;
@@ -241,10 +241,5 @@ export function initTicketView() {
 
   $('btnCopyTicket').addEventListener('click', () => {
     copyText($('mPrev').textContent);
-  });
-
-  $('btnMailTicket').addEventListener('click', () => {
-    const title = $('tmTitle').textContent || 'Evento';
-    openMailto(`REPORTE NOC · ${title}`, $('mPrev').textContent);
   });
 }

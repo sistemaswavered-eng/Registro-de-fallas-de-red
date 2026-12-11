@@ -114,21 +114,13 @@ describe('worker/catalogRepository on D1', () => {
         (e) => e instanceof HttpError && e.status === 404 && e.code === 'NOT_FOUND'
       );
 
-      // Insert a historical record & cierre referencing these catalog items, then delete all three safely
+      // Insert a historical record referencing these catalog items, then delete all three safely
       await db
         .prepare(
           `INSERT INTO registros (id_evento, estado, analista_id, fecha_inicio, hora_inicio, tipo_falla_id, equipo_id, observacion)
            VALUES ('EV-I-0000001', 'INICIO', ?, '2026-12-11', '10:00:00', ?, ?, 'Histórico')`
         )
         .bind(a.id, tf.id, eq.id)
-        .run();
-
-      await db
-        .prepare(
-          `INSERT INTO cierres_jornada (turno, fecha, fecha_iso, hora, analista_id, analista_nombre, mensaje_completo, created_at)
-           VALUES ('Diurno', '11/12/2026', '2026-12-11', '18:00:00', ?, 'José M. Pérez', 'Msg', '2026-12-11 18:00:00')`
-        )
-        .bind(a.id)
         .run();
 
       assert.deepEqual(await deleteAnalista(db, a.id), { id: a.id, deleted: true });

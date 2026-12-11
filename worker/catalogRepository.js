@@ -339,7 +339,6 @@ export async function deleteAnalista(db, id) {
 
   await db.batch([
     db.prepare('UPDATE registros SET analista_id = NULL WHERE analista_id = ?').bind(id),
-    db.prepare('UPDATE cierres_jornada SET analista_id = NULL WHERE analista_id = ?').bind(id),
     db.prepare('DELETE FROM analistas WHERE id = ?').bind(id),
   ]);
 

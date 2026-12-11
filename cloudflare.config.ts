@@ -6,6 +6,7 @@ const LOCAL_DEV_D1_ID = '11111111-1111-4111-8111-111111111111';
 export default defineConfig(({ mode }) => {
   const prodDatabaseId = process.env.CLOUDFLARE_D1_ID?.trim();
   const databaseId = prodDatabaseId || (mode === 'development' ? LOCAL_DEV_D1_ID : undefined);
+  const kvNamespaceId = process.env.CLOUDFLARE_CIERRES_KV_ID?.trim();
 
   return {
     worker: {
@@ -21,6 +22,9 @@ export default defineConfig(({ mode }) => {
         DB: bindings.d1({
           name: 'registro-noc-db',
           ...(databaseId ? { id: databaseId } : {}),
+        }),
+        CIERRES_KV: bindings.kv({
+          ...(kvNamespaceId ? { id: kvNamespaceId } : {}),
         }),
         CORS_ALLOWED_ORIGINS: bindings.text('*'),
       },

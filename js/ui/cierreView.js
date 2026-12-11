@@ -2,7 +2,7 @@ import { escapeHtml, formatCierreReport } from '../domain/formatters.js';
 import { getCierreCandidateEvents, getStatusClass } from '../domain/records.js';
 import { saveCierreJornada } from '../services/api.js';
 import { getConsolidated, store } from '../state/store.js';
-import { $, copyText, openMailto, showToast } from './dom.js';
+import { $, copyText, showToast } from './dom.js';
 
 let currentCandidates = [];
 
@@ -61,12 +61,16 @@ function renderCierreEventList({ preserveSelection = false } = {}) {
   renderCierrePreview();
 }
 
-export function renderCierrePreview() {
+function getSelectedCierreEvents() {
   const selectedIds = new Set(
     Array.from(document.querySelectorAll('#cList input:checked')).map((el) => el.value)
   );
   const pool = currentCandidates.length ? currentCandidates : getConsolidated();
-  const selectedEvents = pool.filter((r) => selectedIds.has(r.corr));
+  return pool.filter((r) => selectedIds.has(r.corr));
+}
+
+export function renderCierrePreview() {
+  const selectedEvents = getSelectedCierreEvents();
 
   $('cPrev').textContent = formatCierreReport({
     turno: $('cTurno').value,
@@ -128,11 +132,25 @@ export function initCierreView() {
     if (btn) btn.disabled = true;
 
     try {
+      const selectedEvents = getSelectedCierreEvents();
       const res = await saveCierreJornada(store.apiBaseUrl, {
         turno: $('cTurno').value,
         fecha: $('cFecha').value,
         hora: $('cHora').value,
         analista: $('cAna').value,
+        proveedor: $('cProv').value,
+        antenas: $('cAnt').value,
+        adicional: $('cAdd').value,
+        eventos: selectedEvents.map((r) => ({
+          id: r.id,
+          corr: r.corr,
+          estado: r.estado,
+          tipoFalla: r.tipoFalla,
+          olt: r.olt,
+          ticket: r.ticket,
+          usuarios: r.usuarios,
+          tiempoAfectacion: r.tiempoAfectacion,
+        })),
         mensajeCompleto: $('cPrev').textContent,
       });
 
@@ -140,7 +158,7 @@ export function initCierreView() {
         showToast('Reporte de cierre guardado en MySQL', 'cloud-check');
       } else if (res?.code === 'MIGRATION_REQUIRED') {
         showToast(
-          'Cierre listo para copiar/correo. Ejecuta 001_enhancements.sql para guardarlo en MySQL.',
+          'Cierre listo para copiar. Ejecuta 001_enhancements.sql para guardarlo en MySQL.',
           'alert-triangle'
         );
       } else {
@@ -162,9 +180,5 @@ export function initCierreView() {
 
   $('btnCopiarCierre').addEventListener('click', () => {
     copyText($('cPrev').textContent);
-  });
-
-  $('btnCorreoCierre').addEventListener('click', () => {
-    openMailto('REPORTE DE CIERRE DE JORNADA', $('cPrev').textContent);
   });
 }

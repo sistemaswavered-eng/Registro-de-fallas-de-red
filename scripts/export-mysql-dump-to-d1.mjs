@@ -7,7 +7,6 @@ const SUPPORTED_TABLES = new Set([
   'tipos_de_fallas',
   'equipo_hub_olt',
   'registros',
-  'cierres_jornada',
 ]);
 
 const TABLE_ORDER = [
@@ -15,7 +14,6 @@ const TABLE_ORDER = [
   'tipos_de_fallas',
   'equipo_hub_olt',
   'registros',
-  'cierres_jornada',
 ];
 
 function extractCorrFromIdEvento(idEvento) {
@@ -141,7 +139,6 @@ export function convertMysqlDumpToD1Sql(sqlText) {
     tipos_de_fallas: [],
     equipo_hub_olt: [],
     registros: [],
-    cierres_jornada: [],
   };
 
   const counts = {
@@ -149,7 +146,6 @@ export function convertMysqlDumpToD1Sql(sqlText) {
     equipos: 0,
     tiposFalla: 0,
     registros: 0,
-    cierres: 0,
     maxCorr: 0,
   };
 
@@ -216,7 +212,6 @@ export function convertMysqlDumpToD1Sql(sqlText) {
       if (table === 'analistas') counts.analistas += rows.length;
       else if (table === 'equipo_hub_olt') counts.equipos += rows.length;
       else if (table === 'tipos_de_fallas') counts.tiposFalla += rows.length;
-      else if (table === 'cierres_jornada') counts.cierres += rows.length;
       else if (table === 'registros') {
         counts.registros += rows.length;
         if (idEventoColIdx >= 0) {

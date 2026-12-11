@@ -44,7 +44,9 @@ Aplica [migrations/0001_initial_schema.sql](file:///c:/xampp/htdocs/Registro-noc
 .\node_modules\.bin\cf.cmd d1 migrations apply <DATABASE_UUID> --dir ./migrations
 ```
 
-Esto crea las 6 tablas (`analistas`, `equipo_hub_olt`, `tipos_de_fallas`, `registros`, `correlativo_secuencia`, `cierres_jornada`) y carga los 14 analistas, 8 tipos de falla y 50 equipos HUB/OLT.
+Esto crea las 5 tablas en D1 (`analistas`, `equipo_hub_olt`, `tipos_de_fallas`, `registros`, `correlativo_secuencia`) y carga los 14 analistas, 8 tipos de falla y 50 equipos HUB/OLT.
+
+Los **Cierres de jornada** se guardan automáticamente como un archivo JSON estructurado (`cierres_jornada.json`) en **Cloudflare KV** (`CIERRES_KV`) en lugar de una tabla de base de datos, y pueden descargarse en **CSV** o **JSON** desde la pestaña **Exportar datos** (o vía `GET /api/cierres/export`).
 
 ---
 
@@ -102,7 +104,7 @@ node scripts/export-mysql-dump-to-d1.mjs database/registros_noc.sql .cloudflare/
 .\node_modules\.bin\cf.cmd deploy
 ```
 
-Al finalizar, `cf` mostrará la URL pública generada (`https://registro-noc.<tu-subdominio>.workers.dev`). Como el frontend y `/api/*` viven en el mismo origen, en **Configuración de conexión API MySQL** el valor por defecto `api` funciona automáticamente sin configuraciones adicionales.
+Al finalizar, `cf` mostrará la URL pública generada (`https://registro-noc.<tu-subdominio>.workers.dev`). El namespace KV `CIERRES_KV` para `cierres_jornada.json` se aprovisiona automáticamente en el primer deploy (o puedes fijar un namespace existente con `CLOUDFLARE_CIERRES_KV_ID`). Como el frontend y `/api/*` viven en el mismo origen, en **Configuración de conexión API MySQL** el valor por defecto `api` funciona automáticamente sin configuraciones adicionales.
 
 ---
 

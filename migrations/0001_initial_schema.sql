@@ -55,24 +55,3 @@ CREATE TABLE IF NOT EXISTS correlativo_secuencia (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   last_corr INTEGER NOT NULL DEFAULT 0
 );
-
-CREATE TABLE IF NOT EXISTS cierres_jornada (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  turno TEXT NOT NULL,
-  fecha TEXT NOT NULL,
-  fecha_iso TEXT NOT NULL DEFAULT '',
-  hora TEXT NOT NULL,
-  analista_id INTEGER DEFAULT NULL REFERENCES analistas(id) ON DELETE SET NULL ON UPDATE CASCADE,
-  analista_nombre TEXT DEFAULT NULL,
-  proveedor TEXT NOT NULL DEFAULT '',
-  antenas TEXT NOT NULL DEFAULT '',
-  adicional TEXT NOT NULL DEFAULT '',
-  eventos_json TEXT NOT NULL DEFAULT '[]',
-  resumen_json TEXT NOT NULL DEFAULT '{}',
-  mensaje_completo TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_cierres_fecha_iso ON cierres_jornada(fecha_iso);
-CREATE INDEX IF NOT EXISTS idx_cierres_created_at ON cierres_jornada(created_at);
-CREATE INDEX IF NOT EXISTS idx_cierres_analista ON cierres_jornada(analista_id);

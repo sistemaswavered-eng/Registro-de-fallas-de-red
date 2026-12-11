@@ -50,7 +50,7 @@ function getStatusEmoji(estado) {
 }
 
 /**
- * Formats a consolidated or raw event record into the WhatsApp/email ticket text.
+ * Formats a consolidated or raw event record into the WhatsApp ticket text.
  */
 export function formatTicketText(record) {
   const bullet = '🔹';
