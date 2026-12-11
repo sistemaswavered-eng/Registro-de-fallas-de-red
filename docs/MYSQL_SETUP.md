@@ -1,6 +1,6 @@
-# Guía de Despliegue XAMPP / MySQL (y Frontend Opcional en Cloudflare Workers)
+# Guía de Despliegue XAMPP / MySQL
 
-Esta guía describe cómo desplegar el sistema **Registro de Fallas de Red (NOC)** sobre **XAMPP (Apache + PHP 8.2 + MariaDB/MySQL)** y, de forma opcional, cómo conectar un frontend estático alojado en **Cloudflare Workers**.
+Esta guía describe cómo desplegar el sistema **Registro de Fallas de Red (NOC)** sobre **XAMPP (Apache + PHP 8.2 + MariaDB/MySQL)**.
 
 ---
 
@@ -95,25 +95,3 @@ cmd /c "C:\xampp\mysql\bin\mysql.exe -u root registros_noc < database\migrations
 cmd /c "C:\xampp\mysql\bin\mysql.exe -u root registros_noc < database\migrations\002_seed_extra_catalogs.sql"
 ```
 Tras aplicarlas, `GET api/health` reflejará en `capabilities` los campos y tablas habilitadas en `true`.
-
----
-
-## 5. Conectar un frontend alojado en Cloudflare Workers
-
-El comando de empaquetado genera `dist/` únicamente con activos públicos estáticos (`index.html`, `_headers`, `css/`, `js/`), excluyendo `api/`, `database/`, `.htaccess` y archivos de desarrollo:
-
-```powershell
-node scripts/build-dist.mjs
-```
-
-Para servir solo el frontend en Cloudflare Workers conectándose a tu backend PHP/MySQL:
-
-1. **Exponer la API PHP por HTTPS público** (por ejemplo `https://api-noc.tudominio.com/registro-fallas/api`).
-2. **Restringir CORS en el backend** editando `api/config.local.php` (o la variable `CORS_ALLOWED_ORIGINS`):
-   ```php
-   'cors_allowed_origins' => ['https://tu-frontend.workers.dev'],
-   ```
-3. **Configurar la URL en el frontend**:
-   - Abre el panel **"Configuración de conexión API MySQL"** en la interfaz web (`#cfgApiBase`).
-   - Ingresa la URL pública de la API (sin barra final, por ejemplo `https://api-noc.tudominio.com/registro-fallas/api`) y haz clic en **Guardar conexión**.
-   - El frontend guardará la URL en `localStorage` y comenzará a consumir la API remota mediante CORS.

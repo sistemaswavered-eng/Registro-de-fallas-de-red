@@ -5,7 +5,6 @@ export const DEFAULT_API_BASE = 'api';
 
 export const MAIL_TO = 'fallasdered.wave@gmail.com';
 export const POLL_INTERVAL_MS = 8000;
-export const MAX_INBOX_ITEMS = 12;
 export const INITIAL_CLOSED_GROUPS = 4;
 export const CLOSED_GROUPS_STEP = 6;
 export const NEW_CARD_HIGHLIGHT_MS = 15000;

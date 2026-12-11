@@ -45,8 +45,6 @@ const CATALOG_META = {
 let activeTab = 'analistas';
 let editingContext = null;
 let onCatalogMutatedCallback = null;
-let onOpenAddPageCallback = null;
-let onCloseAddPageCallback = null;
 let isCreating = false;
 let isSavingEdit = false;
 let isDeleting = false;
@@ -206,11 +204,11 @@ export function openGestionEditModal(resource, id) {
 
 function syncGestionNewForm(resource = activeTab) {
   const meta = getMeta(resource);
-  const titleEl = $('gNewPageTitle');
+  const titleEl = $('gNewTitle');
   if (titleEl) {
     titleEl.textContent = `Agregar ${meta.singular}`;
   }
-  const subtitleEl = $('gNewPageSubtitle');
+  const subtitleEl = $('gNewSubtitle');
   if (subtitleEl) {
     subtitleEl.textContent = `Catálogo: ${meta.title}`;
   }
@@ -225,11 +223,15 @@ function syncGestionNewForm(resource = activeTab) {
   }
   const submitEl = $('gNewSubmitLabel');
   if (submitEl) {
-    submitEl.textContent = `GUARDAR ${meta.singular.toUpperCase()}`;
+    submitEl.textContent = `Guardar ${meta.singular}`;
   }
 }
 
-export function prepareGestionNewPage(resource = activeTab) {
+export function closeGestionAddModal() {
+  $('gestionAddModal')?.classList.remove('show');
+}
+
+export function openGestionAddModal(resource = activeTab) {
   const targetResource = CATALOG_META[resource] ? resource : activeTab;
   const typeEl = $('gNewType');
   if (typeEl) {
@@ -240,9 +242,11 @@ export function prepareGestionNewPage(resource = activeTab) {
     valueEl.value = '';
   }
   syncGestionNewForm(targetResource);
+  $('gestionAddModal')?.classList.add('show');
   if (typeof valueEl?.focus === 'function') {
     valueEl.focus();
   }
+  return true;
 }
 
 async function notifyMutation(shouldResyncRows) {
@@ -277,11 +281,9 @@ async function handleAddItem() {
     });
     if (inputEl) inputEl.value = '';
     activeTab = selectedResource;
+    closeGestionAddModal();
     showToast(`${meta.singular.charAt(0).toUpperCase() + meta.singular.slice(1)} agregado`, 'check-circle');
     await notifyMutation(false);
-    if (typeof onCloseAddPageCallback === 'function') {
-      onCloseAddPageCallback(selectedResource);
-    }
   } catch (err) {
     showToast(err?.message || `Error al agregar ${meta.singular}`, 'alert-triangle');
   } finally {
@@ -352,16 +354,10 @@ async function handleDeleteItem(resource, id) {
   }
 }
 
-export function initGestionView({
-  onCatalogMutated,
-  onOpenAddPage,
-  onCloseAddPage,
-} = {}) {
+export function initGestionView({ onCatalogMutated } = {}) {
   activeTab = 'analistas';
   editingContext = null;
   onCatalogMutatedCallback = typeof onCatalogMutated === 'function' ? onCatalogMutated : null;
-  onOpenAddPageCallback = typeof onOpenAddPage === 'function' ? onOpenAddPage : null;
-  onCloseAddPageCallback = typeof onCloseAddPage === 'function' ? onCloseAddPage : null;
 
   $('gTabs')?.addEventListener('click', (event) => {
     const btn = event.target?.closest?.('[data-g-tab]');
@@ -379,8 +375,7 @@ export function initGestionView({
   });
 
   $('btnGestionAdd')?.addEventListener('click', () => {
-    prepareGestionNewPage(activeTab);
-    onOpenAddPageCallback?.(activeTab);
+    openGestionAddModal(activeTab);
   });
 
   $('gNewType')?.addEventListener('change', (event) => {
@@ -398,12 +393,15 @@ export function initGestionView({
     }
   });
 
-  $('btnGestionBack')?.addEventListener('click', () => {
-    onCloseAddPageCallback?.(activeTab);
+  const addModal = $('gestionAddModal');
+  addModal?.addEventListener('click', (event) => {
+    if (event.target === addModal) {
+      closeGestionAddModal();
+    }
   });
-  $('btnGestionCancelNew')?.addEventListener('click', () => {
-    onCloseAddPageCallback?.(activeTab);
-  });
+
+  $('btnCloseGestionAddModal')?.addEventListener('click', closeGestionAddModal);
+  $('btnGestionCancelNew')?.addEventListener('click', closeGestionAddModal);
 
   $('gList')?.addEventListener('click', (event) => {
     const editBtn = event.target?.closest?.('[data-gestion-edit]');
@@ -436,7 +434,11 @@ export function initGestionView({
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && $('gestionModal')?.classList.contains('show')) {
+    if (event.key !== 'Escape') return;
+    if ($('gestionAddModal')?.classList.contains('show')) {
+      closeGestionAddModal();
+    }
+    if ($('gestionModal')?.classList.contains('show')) {
       closeGestionModal();
     }
   });

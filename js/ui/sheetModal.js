@@ -1,4 +1,3 @@
-import { formatTicketText } from '../domain/formatters.js';
 import { normalizeSearchText } from '../domain/olt.js';
 import {
   buildActionDate,
@@ -13,7 +12,6 @@ import {
   addLocalRecord,
   getConsolidated,
   markOwnRecord,
-  pushInboxEntry,
   store,
 } from '../state/store.js';
 import { $, showToast } from './dom.js';
@@ -204,7 +202,6 @@ async function handleSaveSheet(onSaved, onConflict) {
 
     markOwnRecord(serverRecord);
     const normalized = addLocalRecord(serverRecord);
-    pushInboxEntry(normalized.id, formatTicketText(normalized));
     closeSheet();
 
     showToast(`${normalized.id} sincronizado`, 'check-circle');

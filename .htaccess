@@ -4,8 +4,8 @@ Options -Indexes
     RewriteEngine On
 
     # Bloquear acceso web a directorios internos y de repositorio
-    RewriteRule ^(database|tests|scripts|docs|api/src|\.git)(/|$) - [NC,F,L]
+    RewriteRule ^(database|tests|docs|api/src|\.git|\.agents)(/|$) - [NC,F,L]
 
     # Bloquear acceso web a archivos de configuración, entorno y proyecto
-    RewriteRule (^|/)(package\.json|cloudflare\.config\.ts|\.env.*|api/config.*\.php)(/|$) - [NC,F,L]
+    RewriteRule (^|/)(package\.json|\.env.*|api/config.*\.php)(/|$) - [NC,F,L]
 </IfModule>

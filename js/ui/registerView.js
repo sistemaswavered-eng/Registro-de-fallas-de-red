@@ -1,4 +1,3 @@
-import { formatTicketText } from '../domain/formatters.js';
 import { normalizeSearchText } from '../domain/olt.js';
 import {
   buildActionDate,
@@ -15,7 +14,6 @@ import {
   addLocalRecord,
   getConsolidated,
   markOwnRecord,
-  pushInboxEntry,
   setApiBaseUrl,
   store,
 } from '../state/store.js';
@@ -338,7 +336,6 @@ async function handleRegister(onEventRegistered) {
 
     markOwnRecord(serverRecord);
     const normalized = addLocalRecord(serverRecord);
-    pushInboxEntry(normalized.id, formatTicketText(normalized));
 
     $('estado').value = '';
     $('cat').value = '';

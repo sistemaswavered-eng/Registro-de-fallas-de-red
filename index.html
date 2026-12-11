@@ -519,7 +519,7 @@
             </div>
             <div>
               <label for="cAna">ANALISTA</label>
-              <input id="cAna" placeholder="David Moro">
+              <input id="cAna" placeholder="Jose Jose">
             </div>
             <div class="col-span-full">
               <label for="cProv">PROVEEDOR DE SERVICIOS (ENLACE)</label>
@@ -651,42 +651,6 @@
           <div id="gList"></div>
         </div>
       </section>
-
-      <section class="page" id="pGestionNew">
-        <div class="page-header page-header--split">
-          <div>
-            <h1 class="hero-title" id="gNewPageTitle">Agregar analista</h1>
-            <p class="panel-subtitle" id="gNewPageSubtitle">Catálogo: Analistas</p>
-          </div>
-          <button type="button" class="btn ghost btn-compact" id="btnGestionBack">
-            <span>Volver a Gestión</span>
-          </button>
-        </div>
-
-        <div class="panel-card panel-card--padded">
-          <div class="form-grid">
-            <div class="col-span-full">
-              <label for="gNewType">CATÁLOGO <span class="required-mark">*</span></label>
-              <select id="gNewType">
-                <option value="analistas">Analistas</option>
-                <option value="equipos">Equipos (HUB / OLT)</option>
-                <option value="tipos-falla">Tipos de fallas</option>
-              </select>
-            </div>
-            <div class="col-span-full">
-              <label for="gNewValue" id="gNewLabel">Nombre <span class="required-mark">*</span></label>
-              <input id="gNewValue" autocomplete="off" maxlength="100" placeholder="Nombre del nuevo analista...">
-            </div>
-          </div>
-          <div class="acts">
-            <button type="button" class="btn wa big" id="btnGestionSaveNew">
-              <svg class="icon" aria-hidden="true"><use href="#icon-check-circle"></use></svg>
-              <span id="gNewSubmitLabel">GUARDAR ANALISTA</span>
-            </button>
-            <button type="button" class="btn ghost big" id="btnGestionCancelNew">Cancelar</button>
-          </div>
-        </div>
-      </section>
     </main>
   </div>
 
@@ -788,6 +752,35 @@
           <span>Enviar correo</span>
         </button>
         <button type="button" class="btn ghost" id="btnCloseTicketFooter">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet" id="gestionAddModal">
+    <div class="sbox">
+      <div class="sbox-header">
+        <div>
+          <h3 id="gNewTitle">Agregar analista</h3>
+          <div class="hint" id="gNewSubtitle">Catálogo: Analistas</div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseGestionAddModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <label for="gNewType">Catálogo</label>
+      <select id="gNewType">
+        <option value="analistas">Analistas</option>
+        <option value="equipos">Equipos (HUB / OLT)</option>
+        <option value="tipos-falla">Tipos de fallas</option>
+      </select>
+      <label for="gNewValue" id="gNewLabel">Nombre</label>
+      <input id="gNewValue" autocomplete="off" maxlength="100" placeholder="Nombre del nuevo analista...">
+      <div class="acts sbox-actions">
+        <button type="button" class="btn" id="btnGestionSaveNew">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-save"></use></svg>
+          <span id="gNewSubmitLabel">Guardar analista</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnGestionCancelNew">Cancelar</button>
       </div>
     </div>
   </div>

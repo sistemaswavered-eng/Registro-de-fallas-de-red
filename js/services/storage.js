@@ -8,9 +8,7 @@ const KEYS = {
   apiBase: `${STORAGE_KEY}_api_base`,
   catalogs: `${STORAGE_KEY}_catalogs`,
   rows: `${STORAGE_KEY}_rows`,
-  inbox: `${STORAGE_KEY}_bandeja`,
   cierres: `${STORAGE_KEY}_cierres`,
-  collapsed: `${STORAGE_KEY}_col`,
   dbId: `${STORAGE_KEY}_db_id`,
   theme: `${STORAGE_KEY}_theme`,
   legacyFeed: `${STORAGE_KEY}_feed`,
@@ -145,15 +143,6 @@ export function saveRows(rows) {
   writeJson(KEYS.rows, rows);
 }
 
-export function loadInbox() {
-  const parsed = readJson(KEYS.inbox, []);
-  return Array.isArray(parsed) ? parsed : [];
-}
-
-export function saveInbox(items) {
-  writeJson(KEYS.inbox, items);
-}
-
 /**
  * Loads cached shift-closing (cierre de jornada) JSON entries from localStorage.
  */
@@ -168,15 +157,6 @@ export function loadCierresHistory(storage = globalThis.localStorage) {
 export function saveCierresHistory(items, storage = globalThis.localStorage) {
   const list = Array.isArray(items) ? items.slice(0, MAX_LOCAL_CIERRES) : [];
   writeJson(KEYS.cierres, list, storage);
-}
-
-export function loadCollapsedGroups() {
-  const parsed = readJson(KEYS.collapsed, []);
-  return Array.isArray(parsed) ? parsed : [];
-}
-
-export function saveCollapsedGroups(groups) {
-  writeJson(KEYS.collapsed, groups);
 }
 
 /**

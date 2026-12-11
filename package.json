@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/build-dist.mjs",
     "test": "node --test"
   }
 }

@@ -2,7 +2,6 @@ import {
   CLOSED_GROUPS_STEP,
   DEFAULT_API_BASE,
   INITIAL_CLOSED_GROUPS,
-  MAX_INBOX_ITEMS,
 } from '../config.js';
 import {
   buildSignature,
@@ -19,13 +18,11 @@ import {
   loadApiBaseUrl,
   loadCatalogs,
   loadCierresHistory,
-  loadInbox,
   loadRows,
   migrateDatabaseStorage,
   saveApiBaseUrl,
   saveCatalogs,
   saveCierresHistory,
-  saveInbox,
   saveRows,
 } from '../services/storage.js';
 
@@ -92,7 +89,6 @@ export const store = {
   vistos,
   propios: new Set(),
   pendingKeys: new Set(),
-  bandeja: loadInbox(),
   cierres: loadCierresHistory(),
   primera: initialRows.length === 0,
   filtro: '',
@@ -182,12 +178,6 @@ export function addLocalRecord(record) {
   store.lastSig = buildSignature(store.rows);
   saveRows(store.rows);
   return normalized;
-}
-
-export function pushInboxEntry(id, texto) {
-  store.bandeja.unshift({ id, texto, ts: Date.now() });
-  store.bandeja = store.bandeja.slice(0, MAX_INBOX_ITEMS);
-  saveInbox(store.bandeja);
 }
 
 export function isDateGroupOpen(dateKey, today = getLocalDateKey()) {

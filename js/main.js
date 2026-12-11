@@ -4,7 +4,6 @@ import { fetchCatalogs, fetchRegistros } from './services/api.js';
 import {
   applyIncrementalRows,
   applySyncedRows,
-  pushInboxEntry,
   setCatalogs,
   store,
 } from './state/store.js';
@@ -13,7 +12,6 @@ import { $, showToast } from './ui/dom.js';
 import { initExportView, updateExportSummary } from './ui/exportView.js';
 import {
   initGestionView,
-  prepareGestionNewPage,
   renderGestionView,
 } from './ui/gestionView.js';
 import {
@@ -45,7 +43,6 @@ const PAGE_TITLES = {
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
   gestion: 'Gestión de catálogos',
-  gestionNew: 'Agregar elemento',
 };
 
 function updateTopbarDate() {
@@ -82,9 +79,8 @@ function navigateTo(pageName) {
     target.classList.add('on');
   }
 
-  const navKey = pageName === 'gestionNew' ? 'gestion' : pageName;
   document.querySelectorAll('[data-go]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.go === navKey);
+    btn.classList.toggle('active', btn.dataset.go === pageName);
   });
 
   const titleEl = $('topbarTitle');
@@ -99,8 +95,6 @@ function navigateTo(pageName) {
   } else if (pageName === 'gestion') {
     renderGestionView();
     loadCatalogsFromApi();
-  } else if (pageName === 'gestionNew') {
-    prepareGestionNewPage();
   }
   closeMobileMenu();
   window.scrollTo(0, 0);
@@ -190,7 +184,6 @@ export async function sync(full = false, { manual = full } = {}) {
     setConnectionStatus(true, store.rows.length);
 
     if (nuevas.length) {
-      nuevas.forEach((row) => pushInboxEntry(row.id, formatTicketText(row)));
       const latest = nuevas[nuevas.length - 1];
       showNewEventsBanner(nuevas);
       showToast(`${latest.id} · ticket generado`, 'bell');
@@ -280,8 +273,6 @@ export function bootstrap() {
         await sync(true, { manual: false });
       }
     },
-    onOpenAddPage: () => navigateTo('gestionNew'),
-    onCloseAddPage: () => navigateTo('gestion'),
   });
 
   initSheetModal({

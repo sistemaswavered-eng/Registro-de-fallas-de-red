@@ -60,7 +60,6 @@ function resetStoreState() {
   setApiBaseUrl(DEFAULT_API_BASE);
   setCatalogs({ analistas: [], tiposFalla: [], equipos: [] });
   setCapabilities({});
-  store.bandeja = [];
 }
 
 describe('store state management for MySQL sync', () => {
