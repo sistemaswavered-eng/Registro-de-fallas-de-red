@@ -8,3 +8,7 @@ dist/
 .cloudflare/
 node_modules/
 .superpowers/
+
+# Datos JSON locales de cierres de jornada
+api/data/*.json
+api/data/*.lock

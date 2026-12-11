@@ -15,7 +15,8 @@ final class Config
      *   db_pass: string,
      *   db_charset: string,
      *   timezone: string,
-     *   cors_allowed_origins: array<int, string>
+     *   cors_allowed_origins: array<int, string>,
+     *   cierres_json_path: string
      * }
      */
     public static function load(?string $localConfigPath = null): array
@@ -29,6 +30,7 @@ final class Config
             'db_charset' => 'utf8mb4',
             'timezone' => 'America/Caracas',
             'cors_allowed_origins' => ['*'],
+            'cierres_json_path' => dirname(__DIR__) . '/data/cierres_jornada.json',
         ];
 
         $configPath = $localConfigPath ?? dirname(__DIR__) . '/config.local.php';
@@ -70,6 +72,11 @@ final class Config
             $config['cors_allowed_origins'] = self::normalizeOrigins($corsEnv);
         }
 
+        $cierresJsonEnv = self::readEnv('CIERRES_JSON_PATH');
+        if ($cierresJsonEnv !== null) {
+            $config['cierres_json_path'] = trim($cierresJsonEnv);
+        }
+
         $config['db_host'] = (string) $config['db_host'];
         $config['db_port'] = (int) $config['db_port'];
         $config['db_name'] = (string) $config['db_name'];
@@ -78,6 +85,7 @@ final class Config
         $config['db_charset'] = (string) $config['db_charset'];
         $config['timezone'] = (string) $config['timezone'];
         $config['cors_allowed_origins'] = self::normalizeOrigins($config['cors_allowed_origins']);
+        $config['cierres_json_path'] = trim((string) ($config['cierres_json_path'] ?? ''));
 
         return $config;
     }

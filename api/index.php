@@ -11,6 +11,7 @@ require_once $srcDir . '/SchemaInspector.php';
 require_once $srcDir . '/RecordMapper.php';
 require_once $srcDir . '/CatalogRepository.php';
 require_once $srcDir . '/RegistroRepository.php';
+require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
 require_once $srcDir . '/Router.php';
 

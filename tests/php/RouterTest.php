@@ -10,6 +10,7 @@ require_once $srcDir . '/SchemaInspector.php';
 require_once $srcDir . '/RecordMapper.php';
 require_once $srcDir . '/CatalogRepository.php';
 require_once $srcDir . '/RegistroRepository.php';
+require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
 require_once $srcDir . '/Router.php';
 
@@ -572,4 +573,54 @@ test('Router::dispatch persists and returns observacionActualizacion and fechaAc
     assertSame(200, $history['status']);
     assertSame(2, count($history['body']['data']));
     assertSame('Se presenta falla eléctrica en el HUB', $history['body']['data'][1]['observacion']);
+});
+
+test('Router::dispatch persists and filters cierres via cierres_json_path even without cierres_jornada table', function (): void {
+    $tmpJson = sys_get_temp_dir() . '/noc_router_cierres_' . uniqid('', true) . '.json';
+    $pdo = routerTest_createBasePdo();
+    $caps = routerTest_baseCapabilities();
+    $config = array_merge(routerTest_defaultConfig(), ['cierres_json_path' => $tmpJson]);
+
+    try {
+        $postNov = Router::dispatch('POST', '/cierres', [], [
+            'turno' => 'Diurno',
+            'fecha' => '05/11/2026',
+            'hora' => '18:00:00',
+            'analista' => 'Andrés Rodríguez',
+            'proveedor' => 'Sin novedades',
+            'antenas' => 'Operativas',
+            'eventos' => [],
+            'mensajeCompleto' => 'Cierre noviembre',
+        ], $pdo, $config, $caps);
+        assertSame(201, $postNov['status']);
+        assertSame('json', $postNov['body']['storage']);
+        assertSame('2026-11-05', $postNov['body']['data']['fechaIso']);
+
+        $postDec = Router::dispatch('POST', '/cierres', [], [
+            'turno' => 'Nocturno',
+            'fecha' => '11/12/2026',
+            'hora' => '23:30:00',
+            'analista' => 'Andrés Rodríguez',
+            'mensajeCompleto' => 'Cierre diciembre',
+        ], $pdo, $config, $caps);
+        assertSame(201, $postDec['status']);
+
+        $listAll = Router::dispatch('GET', '/cierres', [], null, $pdo, $config, $caps);
+        assertSame(200, $listAll['status']);
+        assertSame('json', $listAll['body']['storage']);
+        assertSame(false, $listAll['body']['migrationRequired']);
+        assertSame(2, count($listAll['body']['data']));
+
+        $listNov = Router::dispatch('GET', '/cierres', ['month' => '2026-11'], null, $pdo, $config, $caps);
+        assertSame(200, $listNov['status']);
+        assertSame(1, count($listNov['body']['data']));
+        assertSame('05/11/2026', $listNov['body']['data'][0]['fecha']);
+
+        $badMonth = Router::dispatch('GET', '/cierres', ['month' => '2026-13'], null, $pdo, $config, $caps);
+        assertSame(400, $badMonth['status']);
+        assertSame('INVALID_FILTER', $badMonth['body']['code']);
+    } finally {
+        @unlink($tmpJson);
+        @unlink($tmpJson . '.lock');
+    }
 });

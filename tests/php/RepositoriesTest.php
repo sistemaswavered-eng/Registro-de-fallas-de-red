@@ -8,6 +8,7 @@ require_once $srcDir . '/RecordMapper.php';
 require_once $srcDir . '/SchemaInspector.php';
 require_once $srcDir . '/CatalogRepository.php';
 require_once $srcDir . '/RegistroRepository.php';
+require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
 
 /**
@@ -929,6 +930,135 @@ test('RegistroRepository::create duplicates base fields, preserves initial obser
 
     assertSame('Inicio legacy', $legacyUpd['data']['observacion']);
     assertSame("Seguimiento legacy\n\nNueva nota post-migración", $legacyUpd['data']['observacionActualizacion']);
+});
+
+test('CierreJsonStore normalizes DD/MM/YYYY dates strictly and detects corrupt JSON files', function (): void {
+    assertSame('2026-11-05', CierreJsonStore::normalizeFechaIso('05/11/2026', '2026-12-11 09:00:00'));
+    assertSame('2026-12-11', CierreJsonStore::normalizeFechaIso('2026-12-11', ''));
+    assertSame('2026-12-11', CierreJsonStore::normalizeFechaIso('31/02/2026', '2026-12-11 09:00:00'));
+    assertSame('', CierreJsonStore::normalizeFechaIso('invalid', ''));
+
+    $tmpPath = sys_get_temp_dir() . '/noc_cierre_corrupt_' . uniqid('', true) . '.json';
+    try {
+        assertSame([], CierreJsonStore::readAll($tmpPath));
+
+        file_put_contents($tmpPath, '{corrupt json');
+        $ex = assertThrows(HttpException::class, static function () use ($tmpPath): void {
+            CierreJsonStore::readAll($tmpPath);
+        });
+        assertTrue($ex instanceof HttpException);
+        assertSame(500, $ex->getStatusCode());
+        assertSame('CORRUPT_JSON_STORE', $ex->getErrorCode());
+    } finally {
+        @unlink($tmpPath);
+        @unlink($tmpPath . '.lock');
+    }
+});
+
+test('CierreRepository persists structured JSON when hasCierresTable=false and merges with legacy MySQL rows when true', function (): void {
+    $tmpJson = sys_get_temp_dir() . '/noc_cierre_repo_' . uniqid('', true) . '.json';
+
+    try {
+        // 1) Without MySQL cierres_jornada table -> saves and reads structured JSON
+        $basePdo = repoTest_createBaseSqlitePdo();
+        $baseCaps = repoTest_baseCapabilities();
+
+        $nov = CierreRepository::create($basePdo, [
+            'turno' => 'Nocturno',
+            'fecha' => '05/11/2026',
+            'hora' => '23:30:00',
+            'analista' => 'Andrés Rodríguez',
+            'proveedor' => 'Sin novedad en enlace',
+            'antenas' => 'Nodo Pinamar estable',
+            'adicional' => 'Turno tranquilo',
+            'eventos' => [
+                [
+                    'id' => 'EV-I-0000100',
+                    'corr' => '0000100',
+                    'estado' => 'INICIO',
+                    'tipoFalla' => 'Avería de Red',
+                    'olt' => 'HUB-CARUPANO',
+                    'ticket' => 'TK-100',
+                    'usuarios' => 12,
+                    'tiempoAfectacion' => '',
+                ],
+                [
+                    'id' => 'EV-F-0000101',
+                    'corr' => '0000101',
+                    'estado' => 'FINALIZACION',
+                    'tipoFalla' => 'Afectación OLT',
+                    'olt' => 'OLT6-ZONA1',
+                    'ticket' => 'TK-101',
+                    'usuarios' => 25,
+                    'tiempoAfectacion' => '45 minuto(s)',
+                ],
+            ],
+            'mensajeCompleto' => 'REPORTE NOVIEMBRE',
+        ], $baseCaps, $tmpJson, 'America/Caracas');
+
+        assertTrue($nov['persisted']);
+        assertSame('json', $nov['storage']);
+        assertTrue(is_string($nov['id']) && str_starts_with($nov['id'], 'cierre-'));
+        assertSame('2026-11-05', $nov['data']['fechaIso']);
+        assertSame('Sin novedad en enlace', $nov['data']['proveedor']);
+        assertSame('Nodo Pinamar estable', $nov['data']['antenas']);
+        assertSame('Turno tranquilo', $nov['data']['adicional']);
+        assertSame(2, $nov['data']['resumen']['totalEventos']);
+        assertSame(1, $nov['data']['resumen']['activos']);
+        assertSame(1, $nov['data']['resumen']['finalizados']);
+
+        $dec = CierreRepository::create($basePdo, [
+            'turno' => 'Diurno',
+            'fecha' => '11/12/2026',
+            'hora' => '18:00:00',
+            'analista' => 'Kailyn Carrión',
+            'mensajeCompleto' => 'REPORTE DICIEMBRE',
+        ], $baseCaps, $tmpJson, 'America/Caracas');
+        assertSame('json', $dec['storage']);
+        assertSame('2026-12-11', $dec['data']['fechaIso']);
+
+        $allJson = CierreRepository::list($basePdo, $baseCaps, 30, $tmpJson);
+        assertFalse($allJson['migrationRequired']);
+        assertSame('json', $allJson['storage']);
+        assertSame(2, count($allJson['data']));
+
+        $onlyNov = CierreRepository::list($basePdo, $baseCaps, 30, $tmpJson, '2026-11');
+        assertSame(1, count($onlyNov['data']));
+        assertSame('05/11/2026', $onlyNov['data'][0]['fecha']);
+
+        $badMonthEx = assertThrows(HttpException::class, static function () use ($basePdo, $baseCaps, $tmpJson): void {
+            CierreRepository::list($basePdo, $baseCaps, 30, $tmpJson, '2026-13');
+        });
+        assertSame(400, $badMonthEx->getStatusCode());
+        assertSame('INVALID_FILTER', $badMonthEx->getErrorCode());
+
+        // 2) With MySQL cierres_jornada table -> merges legacy MySQL rows without duplicating JSON+MySQL entries
+        $enhPdo = repoTest_createEnhancedSqlitePdo();
+        $enhCaps = repoTest_enhancedCapabilities();
+        $enhPdo->exec("
+            INSERT INTO cierres_jornada (id, turno, fecha, hora, analista_id, analista_nombre, mensaje_completo, created_at)
+            VALUES (50, 'Diurno', '01/12/2026', '18:00:00', 2, 'Andres Rodriguez', 'Cierre legacy MySQL', '2026-12-01 18:00:00')
+        ");
+
+        $dual = CierreRepository::create($enhPdo, [
+            'turno' => 'Nocturno',
+            'fecha' => '11/12/2026',
+            'hora' => '23:00:00',
+            'analista' => 'Wuilmer Pulgar',
+            'mensajeCompleto' => 'Cierre dual mysql+json',
+        ], $enhCaps, $tmpJson, 'America/Caracas');
+        assertSame('mysql+json', $dual['storage']);
+        assertTrue(is_int($dual['id']) && $dual['id'] > 50);
+        assertSame($dual['id'], $dual['data']['dbId']);
+
+        $merged = CierreRepository::list($enhPdo, $enhCaps, 30, $tmpJson);
+        assertSame('mysql+json', $merged['storage']);
+        // 2 JSON entries from step 1 + 1 new dual entry + 1 legacy MySQL row (id=50) = 4 total (no duplicate for new dual entry)
+        assertSame(4, count($merged['data']));
+    } finally {
+        @unlink($tmpJson);
+        @unlink($tmpJson . '.lock');
+    }
 });
 
 // Optional live MySQL integration check when TEST_MYSQL_DSN is configured

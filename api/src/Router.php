@@ -407,16 +407,31 @@ final class Router
             }
 
             if ($routePath === '/cierres') {
+                $jsonPath = isset($config['cierres_json_path']) && is_string($config['cierres_json_path']) && trim($config['cierres_json_path']) !== ''
+                    ? trim($config['cierres_json_path'])
+                    : null;
+
                 if ($httpMethod === 'GET') {
                     $limit = self::parseOptionalPositiveLimit($query['limit'] ?? null, 30);
-                    $result = CierreRepository::list($pdo, $getCapabilities(), $limit);
+                    $month = CatalogRepository::readScalarString($query['month'] ?? null, 'month');
+                    $result = CierreRepository::list(
+                        $pdo,
+                        $getCapabilities(),
+                        $limit,
+                        $jsonPath,
+                        $month !== '' ? $month : null
+                    );
+                    $resBody = [
+                        'ok' => true,
+                        'data' => $result['data'],
+                        'migrationRequired' => $result['migrationRequired'],
+                    ];
+                    if (array_key_exists('storage', $result)) {
+                        $resBody['storage'] = $result['storage'];
+                    }
                     return [
                         'status' => 200,
-                        'body' => [
-                            'ok' => true,
-                            'data' => $result['data'],
-                            'migrationRequired' => $result['migrationRequired'],
-                        ],
+                        'body' => $resBody,
                     ];
                 }
 
@@ -424,13 +439,14 @@ final class Router
                     return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
                 }
 
-                $created = CierreRepository::create($pdo, $body, $getCapabilities());
+                $created = CierreRepository::create($pdo, $body, $getCapabilities(), $jsonPath, $timezone);
                 return [
                     'status' => 201,
                     'body' => [
                         'ok' => true,
                         'id' => $created['id'],
                         'persisted' => $created['persisted'],
+                        'storage' => $created['storage'],
                         'data' => $created['data'],
                     ],
                 ];
