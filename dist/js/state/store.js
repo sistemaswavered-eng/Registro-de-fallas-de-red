@@ -8,6 +8,7 @@ import {
   buildSignature,
   consolidateEvents,
   getLocalDateKey,
+  getLocalMonthKey,
   isDateGroupExpanded,
   mergeRecords,
   normalizeRecord,
@@ -17,11 +18,13 @@ import {
 import {
   loadApiBaseUrl,
   loadCatalogs,
+  loadCierresHistory,
   loadInbox,
   loadRows,
   migrateDatabaseStorage,
   saveApiBaseUrl,
   saveCatalogs,
+  saveCierresHistory,
   saveInbox,
   saveRows,
 } from '../services/storage.js';
@@ -90,8 +93,10 @@ export const store = {
   propios: new Set(),
   pendingKeys: new Set(),
   bandeja: loadInbox(),
+  cierres: loadCierresHistory(),
   primera: initialRows.length === 0,
   filtro: '',
+  liveMonth: getLocalMonthKey(),
   selCorr: null,
   editCorr: null,
   openClosedGroups: new Set(),
@@ -211,6 +216,57 @@ export function setFilter(estado) {
   store.filtro = estado;
 }
 
+export function setLiveMonth(monthKey) {
+  store.liveMonth = typeof monthKey === 'string' ? monthKey.trim() : '';
+  store.maxGrupos = INITIAL_CLOSED_GROUPS;
+  return store.liveMonth;
+}
+
+/**
+ * Replaces cached cierres JSON history in memory and localStorage.
+ */
+export function setCierres(items) {
+  const list = Array.isArray(items) ? items.filter((item) => item && typeof item === 'object') : [];
+  store.cierres = list;
+  saveCierresHistory(list);
+  return store.cierres;
+}
+
+/**
+ * Prepends a cierre JSON entry, deduplicating by id or positive dbId.
+ */
+export function prependCierre(item) {
+  if (!item || typeof item !== 'object') {
+    return store.cierres;
+  }
+  const itemId = item.id !== undefined && item.id !== null ? String(item.id) : '';
+  const itemDbId =
+    item.dbId !== undefined && item.dbId !== null && item.dbId !== ''
+      ? Number(item.dbId)
+      : null;
+
+  const filtered = store.cierres.filter((existing) => {
+    if (!existing || typeof existing !== 'object') return false;
+    if (itemId && existing.id !== undefined && String(existing.id) === itemId) {
+      return false;
+    }
+    if (
+      itemDbId !== null &&
+      Number.isInteger(itemDbId) &&
+      existing.dbId !== undefined &&
+      existing.dbId !== null &&
+      Number(existing.dbId) === itemDbId
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  store.cierres = [item, ...filtered];
+  saveCierresHistory(store.cierres);
+  return store.cierres;
+}
+
 /**
  * Updates cached catalogs ({ analistas, tiposFalla, equipos }) in memory and storage.
  */
@@ -250,7 +306,9 @@ export function setApiBaseUrl(url) {
     store.primera = true;
     store.lastDbId = 0;
     store.lastSig = buildSignature([]);
+    store.cierres = [];
     saveRows([]);
+    saveCierresHistory([]);
   }
   store.apiBaseUrl = nextApiBaseUrl;
   saveApiBaseUrl(store.apiBaseUrl);

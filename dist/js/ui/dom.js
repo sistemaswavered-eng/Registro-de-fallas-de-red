@@ -1,5 +1,6 @@
 import { MAIL_TO } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
+import { formatMonthLabel } from '../domain/records.js';
 import { renderIcon } from './icons.js';
 
 let toastTimer = null;
@@ -51,4 +52,61 @@ export function copyText(text) {
 export function openMailto(subject, body) {
   location.href = `mailto:${MAIL_TO}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   showToast('Correo abierto', 'mail');
+}
+
+/**
+ * Synchronizes a <select> element's month options while preserving the active selection.
+ */
+export function syncMonthSelectOptions(
+  selectEl,
+  months = [],
+  {
+    selectedValue = '',
+    allLabel = 'Todos los meses',
+    allPosition = 'first',
+    currentMonth = '',
+    extraOptions = [],
+  } = {}
+) {
+  if (!selectEl) return '';
+  const list = Array.isArray(months) ? [...months] : [];
+  const extras = Array.isArray(extraOptions)
+    ? extraOptions.filter((opt) => opt && typeof opt === 'object' && opt.value !== undefined)
+    : [];
+  const extraValues = new Set(extras.map((opt) => String(opt.value)));
+
+  if (selectedValue && !list.includes(selectedValue) && !extraValues.has(selectedValue)) {
+    list.push(selectedValue);
+    list.sort((a, b) => b.localeCompare(a));
+  }
+
+  const appendOpt = (val, label) => {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = label;
+    selectEl.appendChild(opt);
+  };
+
+  selectEl.innerHTML = '';
+  if (allPosition === 'first') {
+    appendOpt('', allLabel);
+  }
+  extras.forEach((opt) => {
+    appendOpt(String(opt.value), String(opt.label ?? opt.value));
+  });
+  list.forEach((monthKey) => {
+    const label = formatMonthLabel(monthKey);
+    appendOpt(
+      monthKey,
+      currentMonth && monthKey === currentMonth ? `${label} (actual)` : label
+    );
+  });
+  if (allPosition === 'last') {
+    appendOpt('', allLabel);
+  }
+
+  const validValues = new Set(['', ...extraValues, ...list]);
+  const nextValue = validValues.has(selectedValue) ? selectedValue : '';
+  selectEl.value = nextValue;
+  return nextValue;
 }

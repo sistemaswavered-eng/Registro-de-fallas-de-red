@@ -9,12 +9,15 @@ const KEYS = {
   catalogs: `${STORAGE_KEY}_catalogs`,
   rows: `${STORAGE_KEY}_rows`,
   inbox: `${STORAGE_KEY}_bandeja`,
+  cierres: `${STORAGE_KEY}_cierres`,
   collapsed: `${STORAGE_KEY}_col`,
   dbId: `${STORAGE_KEY}_db_id`,
   theme: `${STORAGE_KEY}_theme`,
   legacyFeed: `${STORAGE_KEY}_feed`,
   legacyAtomic: `${STORAGE_KEY}_atomic`,
 };
+
+const MAX_LOCAL_CIERRES = 200;
 
 const EMPTY_CATALOGS = Object.freeze({
   analistas: [],
@@ -149,6 +152,22 @@ export function loadInbox() {
 
 export function saveInbox(items) {
   writeJson(KEYS.inbox, items);
+}
+
+/**
+ * Loads cached shift-closing (cierre de jornada) JSON entries from localStorage.
+ */
+export function loadCierresHistory(storage = globalThis.localStorage) {
+  const parsed = readJson(KEYS.cierres, [], storage);
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+/**
+ * Persists shift-closing (cierre de jornada) JSON entries to localStorage (capped to MAX_LOCAL_CIERRES).
+ */
+export function saveCierresHistory(items, storage = globalThis.localStorage) {
+  const list = Array.isArray(items) ? items.slice(0, MAX_LOCAL_CIERRES) : [];
+  writeJson(KEYS.cierres, list, storage);
 }
 
 export function loadCollapsedGroups() {

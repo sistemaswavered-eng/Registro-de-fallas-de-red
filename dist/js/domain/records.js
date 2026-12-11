@@ -343,11 +343,142 @@ export function computeEventStats(consolidated, nowDate = new Date()) {
   };
 }
 
+const SPANISH_MONTHS = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
+];
+
+function isValidMonthKey(value) {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(value ?? '').trim());
+}
+
+function extractMonthFromDateString(raw) {
+  const str = String(raw ?? '').trim();
+  if (!str) return '';
+
+  const isoMatch = str.match(/^(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?(?:[T\s].*)?$/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2]}`;
+  }
+
+  const dmyMatch = str.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (dmyMatch) {
+    const day = Number(dmyMatch[1]);
+    const month = Number(dmyMatch[2]);
+    const year = Number(dmyMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const check = new Date(year, month - 1, day);
+      if (
+        check.getFullYear() === year &&
+        check.getMonth() === month - 1 &&
+        check.getDate() === day
+      ) {
+        return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`;
+      }
+    }
+    return '';
+  }
+
+  return '';
+}
+
 /**
  * Formats a Date into local YYYY-MM-DD key.
  */
 export function getLocalDateKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * Formats a Date into local YYYY-MM key.
+ */
+export function getLocalMonthKey(date = new Date()) {
+  const safe = date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date();
+  return `${safe.getFullYear()}-${String(safe.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Extracts a canonical YYYY-MM month key from a record or cierre object.
+ */
+export function extractRecordMonthKey(record) {
+  if (!record || typeof record !== 'object') {
+    return '';
+  }
+
+  const fromFechaIso = extractMonthFromDateString(record.fechaIso);
+  if (fromFechaIso) return fromFechaIso;
+
+  const fromFecha = extractMonthFromDateString(record.fecha);
+  if (fromFecha) return fromFecha;
+
+  const tsRaw = String(record.timestamp ?? record.createdAt ?? '').trim();
+  if (tsRaw) {
+    const parsed = new Date(tsRaw);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getLocalMonthKey(parsed);
+    }
+  }
+
+  const fromFechaFinal = extractMonthFromDateString(record.fechaFinal);
+  if (fromFechaFinal) return fromFechaFinal;
+
+  return '';
+}
+
+/**
+ * Formats a YYYY-MM key into a Spanish month label (e.g., "Diciembre 2026").
+ */
+export function formatMonthLabel(monthKey) {
+  const clean = String(monthKey ?? '').trim();
+  if (!isValidMonthKey(clean)) {
+    return clean;
+  }
+  const [year, monthStr] = clean.split('-');
+  const monthIdx = parseInt(monthStr, 10) - 1;
+  const monthName = SPANISH_MONTHS[monthIdx];
+  return monthName ? `${monthName} ${year}` : clean;
+}
+
+/**
+ * Collects unique YYYY-MM month keys sorted newest-first, optionally ensuring the current month is included.
+ */
+export function getAvailableMonths(
+  records = [],
+  { nowDate = new Date(), includeCurrentMonth = true } = {}
+) {
+  const months = new Set();
+  if (includeCurrentMonth) {
+    months.add(getLocalMonthKey(nowDate));
+  }
+  (Array.isArray(records) ? records : []).forEach((record) => {
+    const key = extractRecordMonthKey(record);
+    if (isValidMonthKey(key)) {
+      months.add(key);
+    }
+  });
+  return Array.from(months).sort((a, b) => b.localeCompare(a));
+}
+
+/**
+ * Filters records by canonical YYYY-MM month key, returning a shallow copy when monthKey is empty.
+ */
+export function filterRecordsByMonth(records = [], monthKey = '') {
+  const list = Array.isArray(records) ? records : [];
+  const clean = String(monthKey ?? '').trim();
+  if (!clean) {
+    return [...list];
+  }
+  return list.filter((record) => extractRecordMonthKey(record) === clean);
 }
 
 /**
@@ -393,7 +524,7 @@ export function filterTicketEvents(events, query = '') {
  */
 export function prepareTicketEvents(
   events,
-  { query = '', status = '', period = '', nowDate = new Date() } = {}
+  { query = '', status = '', period = '', month = '', nowDate = new Date() } = {}
 ) {
   const startOfDay = (d) =>
     new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -401,6 +532,11 @@ export function prepareTicketEvents(
   const sevenDaysAgo = todayStart - 6 * 86400000;
 
   let list = filterTicketEvents(events, query);
+
+  const effectiveMonth = month || (isValidMonthKey(period) ? period : '');
+  if (effectiveMonth) {
+    list = filterRecordsByMonth(list, effectiveMonth);
+  }
 
   if (status === 'ACTIVOS') {
     list = list.filter((ev) => ev.estado !== 'FINALIZACION');

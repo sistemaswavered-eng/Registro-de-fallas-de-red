@@ -212,18 +212,34 @@ export async function saveCierreJornada(
     ok: body?.ok !== false,
     persisted: body?.persisted !== false,
     id: body?.id ?? null,
+    data: body?.data ?? null,
+    storage: body?.storage ?? null,
   };
 }
 
 /**
- * Lists persisted shift-closing reports via GET /cierres.
+ * Lists persisted shift-closing reports via GET /cierres with optional limit and month filters.
  */
-export async function fetchCierres(apiBase, fetchImpl = globalThis.fetch) {
-  const url = buildApiUrl(apiBase, '/cierres', { t: Date.now() });
-  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+export async function fetchCierres(
+  apiBase,
+  optionsOrFetch = {},
+  fetchImpl = globalThis.fetch
+) {
+  const isFn = typeof optionsOrFetch === 'function';
+  const options = !isFn && optionsOrFetch && typeof optionsOrFetch === 'object' ? optionsOrFetch : {};
+  const resolvedFetch = isFn ? optionsOrFetch : fetchImpl;
+  const { limit, month } = options;
+
+  const url = buildApiUrl(apiBase, '/cierres', {
+    limit,
+    month,
+    t: Date.now(),
+  });
+  const { body } = await requestJson(url, { method: 'GET' }, resolvedFetch);
   return {
     data: Array.isArray(body?.data) ? body.data : [],
     migrationRequired: Boolean(body?.migrationRequired),
+    storage: body?.storage ?? null,
   };
 }
 

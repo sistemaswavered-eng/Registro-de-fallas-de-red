@@ -11,7 +11,11 @@ import {
 import { initCierreView, prepareCierre, refreshCierreEvents } from './ui/cierreView.js';
 import { $, showToast } from './ui/dom.js';
 import { initExportView, updateExportSummary } from './ui/exportView.js';
-import { initGestionView, renderGestionView } from './ui/gestionView.js';
+import {
+  initGestionView,
+  prepareGestionNewPage,
+  renderGestionView,
+} from './ui/gestionView.js';
 import {
   initLiveView,
   renderLiveList,
@@ -31,7 +35,6 @@ import {
   initTicketView,
   openTicketFor,
   renderTicketTable,
-  renderAutoInbox,
   showDirectTicket,
 } from './ui/ticketView.js';
 
@@ -42,6 +45,7 @@ const PAGE_TITLES = {
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
   gestion: 'Gestión de catálogos',
+  gestionNew: 'Agregar elemento',
 };
 
 function updateTopbarDate() {
@@ -78,8 +82,9 @@ function navigateTo(pageName) {
     target.classList.add('on');
   }
 
+  const navKey = pageName === 'gestionNew' ? 'gestion' : pageName;
   document.querySelectorAll('[data-go]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.go === pageName);
+    btn.classList.toggle('active', btn.dataset.go === navKey);
   });
 
   const titleEl = $('topbarTitle');
@@ -94,6 +99,8 @@ function navigateTo(pageName) {
   } else if (pageName === 'gestion') {
     renderGestionView();
     loadCatalogsFromApi();
+  } else if (pageName === 'gestionNew') {
+    prepareGestionNewPage();
   }
   closeMobileMenu();
   window.scrollTo(0, 0);
@@ -187,7 +194,6 @@ export async function sync(full = false, { manual = full } = {}) {
       const latest = nuevas[nuevas.length - 1];
       showNewEventsBanner(nuevas);
       showToast(`${latest.id} · ticket generado`, 'bell');
-      renderAutoInbox();
     }
 
     if (changed) {
@@ -253,7 +259,6 @@ export function bootstrap() {
 
   initRegisterView({
     onEventRegistered: (normalizedRecord) => {
-      renderAutoInbox();
       refreshAllViews();
       sync(false);
       showDirectTicket(formatTicketText(normalizedRecord), normalizedRecord);
@@ -275,11 +280,12 @@ export function bootstrap() {
         await sync(true, { manual: false });
       }
     },
+    onOpenAddPage: () => navigateTo('gestionNew'),
+    onCloseAddPage: () => navigateTo('gestion'),
   });
 
   initSheetModal({
     onSaved: (savedRecord) => {
-      renderAutoInbox();
       refreshAllViews();
       sync(false);
       if (savedRecord) {
@@ -292,7 +298,6 @@ export function bootstrap() {
   });
 
   populateCatalogSelects(store.catalogs);
-  renderAutoInbox();
   refreshAllViews();
   fillDefaultDateTime();
   handleEstadoChange();

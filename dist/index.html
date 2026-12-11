@@ -10,9 +10,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=45">
-  <link rel="stylesheet" href="css/layout.css?v=45">
-  <link rel="stylesheet" href="css/components.css?v=45">
+  <link rel="stylesheet" href="css/variables.css?v=46">
+  <link rel="stylesheet" href="css/layout.css?v=46">
+  <link rel="stylesheet" href="css/components.css?v=46">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -252,6 +252,13 @@
         <div class="banner" id="banner"></div>
 
         <div class="status-strip">
+          <div class="month-filter-control">
+            <label class="month-filter-label" for="liveMonth">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-calendar"></use></svg>
+              <span>Mes</span>
+            </label>
+            <select id="liveMonth" class="select-compact" aria-label="Filtrar vista general por mes"></select>
+          </div>
           <div class="update-info" id="sub">Conectando…</div>
         </div>
 
@@ -486,14 +493,6 @@
 
           <div id="tTable"></div>
         </div>
-
-        <div class="panel-card panel-card--padded mt-lg">
-          <label class="label-with-icon">
-            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-bell"></use></svg>
-            <span>Tickets generados automáticamente</span>
-          </label>
-          <div id="autoList" class="mt-md"></div>
-        </div>
       </section>
 
       <section class="page" id="pCierre">
@@ -589,6 +588,12 @@
                 <option value="FINALIZACION">FINALIZACION</option>
               </select>
             </div>
+            <div>
+              <label for="eMonth">FILTRAR POR MES</label>
+              <select id="eMonth" aria-label="Filtrar exportación por mes">
+                <option value="">Todos los meses</option>
+              </select>
+            </div>
           </div>
           <div class="export-summary" id="eSummary">0 evento(s) consolidado(s) listo(s) para descargar.</div>
           <div class="acts">
@@ -630,16 +635,13 @@
               <h2 class="panel-title" id="gSectionTitle">Analistas</h2>
               <p class="panel-subtitle" id="gSectionSubtitle">0 elementos registrados</p>
             </div>
-            <div class="panel-toolbar-actions">
-              <div class="search-field">
-                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-                <input id="gSearch" class="search-bar" placeholder="Buscar en catálogo..." autocomplete="off">
-              </div>
-            </div>
           </div>
 
-          <div class="gestion-add-bar">
-            <input id="gNewValue" autocomplete="off" maxlength="100" placeholder="Nombre del nuevo analista...">
+          <div class="gestion-search-bar">
+            <div class="search-field search-field--full">
+              <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+              <input id="gSearch" class="search-bar" placeholder="Buscar analista..." autocomplete="off">
+            </div>
             <button type="button" class="btn btn-compact" id="btnGestionAdd">
               <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-plus"></use></svg>
               <span>Agregar</span>
@@ -647,6 +649,42 @@
           </div>
 
           <div id="gList"></div>
+        </div>
+      </section>
+
+      <section class="page" id="pGestionNew">
+        <div class="page-header page-header--split">
+          <div>
+            <h1 class="hero-title" id="gNewPageTitle">Agregar analista</h1>
+            <p class="panel-subtitle" id="gNewPageSubtitle">Catálogo: Analistas</p>
+          </div>
+          <button type="button" class="btn ghost btn-compact" id="btnGestionBack">
+            <span>Volver a Gestión</span>
+          </button>
+        </div>
+
+        <div class="panel-card panel-card--padded">
+          <div class="form-grid">
+            <div class="col-span-full">
+              <label for="gNewType">CATÁLOGO <span class="required-mark">*</span></label>
+              <select id="gNewType">
+                <option value="analistas">Analistas</option>
+                <option value="equipos">Equipos (HUB / OLT)</option>
+                <option value="tipos-falla">Tipos de fallas</option>
+              </select>
+            </div>
+            <div class="col-span-full">
+              <label for="gNewValue" id="gNewLabel">Nombre <span class="required-mark">*</span></label>
+              <input id="gNewValue" autocomplete="off" maxlength="100" placeholder="Nombre del nuevo analista...">
+            </div>
+          </div>
+          <div class="acts">
+            <button type="button" class="btn wa big" id="btnGestionSaveNew">
+              <svg class="icon" aria-hidden="true"><use href="#icon-check-circle"></use></svg>
+              <span id="gNewSubmitLabel">GUARDAR ANALISTA</span>
+            </button>
+            <button type="button" class="btn ghost big" id="btnGestionCancelNew">Cancelar</button>
+          </div>
         </div>
       </section>
     </main>
@@ -779,6 +817,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=45"></script>
+  <script type="module" src="js/main.js?v=46"></script>
 </body>
 </html>

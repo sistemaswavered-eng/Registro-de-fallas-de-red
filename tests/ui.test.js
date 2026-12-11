@@ -728,13 +728,18 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=45/);
-    assert.match(html, /css\/layout\.css\?v=45/);
-    assert.match(html, /css\/components\.css\?v=45/);
-    assert.match(html, /js\/main\.js\?v=45/);
-    assert.doesNotMatch(html, /\?v=44/);
+    assert.match(html, /css\/variables\.css\?v=46/);
+    assert.match(html, /css\/layout\.css\?v=46/);
+    assert.match(html, /css\/components\.css\?v=46/);
+    assert.match(html, /js\/main\.js\?v=46/);
+    assert.doesNotMatch(html, /\?v=45/);
     assert.match(html, /id="sHistoryBox"/);
     assert.match(html, /id="tmHistory"/);
+
+    assert.match(html, /id="tPeriod"/);
+    assert.doesNotMatch(html, /id="tMonth"/);
+    assert.doesNotMatch(html, /id="autoList"/);
+    assert.doesNotMatch(html, /Tickets generados automáticamente/);
 
     assert.match(html, /<symbol id="icon-file-table"/);
     assert.match(html, /<symbol id="icon-trash"/);
@@ -744,6 +749,10 @@ describe('index.html MySQL UI integration', () => {
     assert.match(html, /data-go="gestion"/);
     assert.match(html, /<span>Gestión<\/span>/);
     assert.match(html, /id="pGestion"/);
+    assert.match(html, /id="pGestionNew"/);
+    assert.match(html, /class="gestion-search-bar"/);
+    assert.match(html, /id="btnGestionSaveNew"/);
+    assert.doesNotMatch(html, /gestion-add-bar/);
     assert.match(html, /id="gestionModal"/);
 
     assert.match(html, /Configuración de conexión API MySQL/);

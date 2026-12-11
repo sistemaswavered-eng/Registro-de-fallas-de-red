@@ -1,3 +1,5 @@
+import { filterRecordsByMonth } from './records.js';
+
 export const EXPORT_COLUMNS = [
   { key: 'id', label: 'ID Evento' },
   { key: 'estado', label: 'Estado' },
@@ -49,17 +51,21 @@ export function sortExportRecordsDescending(records = []) {
 }
 
 /**
- * Selects, filters, and sorts records in descending order according to export scope and status filter.
+ * Selects, filters, and sorts records in descending order according to export scope, status, and month filters.
  */
-export function filterExportRecords({ rows = [], consolidated = [], scope = 'consolidated', status = '' }) {
+export function filterExportRecords({
+  rows = [],
+  consolidated = [],
+  scope = 'consolidated',
+  status = '',
+  month = '',
+}) {
   const source = scope === 'all' ? rows : consolidated;
-  let filtered;
-  if (!status) {
-    filtered = [...source];
-  } else if (status === 'ACTIVOS') {
-    filtered = source.filter((record) => record.estado !== 'FINALIZACION');
-  } else {
-    filtered = source.filter((record) => record.estado === status);
+  let filtered = filterRecordsByMonth(source, month);
+  if (status === 'ACTIVOS') {
+    filtered = filtered.filter((record) => record.estado !== 'FINALIZACION');
+  } else if (status) {
+    filtered = filtered.filter((record) => record.estado === status);
   }
   return sortExportRecordsDescending(filtered);
 }
@@ -97,10 +103,13 @@ export function buildJson(records) {
 }
 
 /**
- * Generates a dated filename for the exported dataset.
+ * Generates a dated (or month-scoped) filename for the exported dataset.
  */
-export function buildExportFilename(scope, extension, date = new Date()) {
-  const datePart = date.toISOString().slice(0, 10);
+export function buildExportFilename(scope, extension, date = new Date(), month = '') {
+  const cleanMonth = String(month ?? '').trim();
+  const periodPart = /^\d{4}-(0[1-9]|1[0-2])$/.test(cleanMonth)
+    ? cleanMonth
+    : date.toISOString().slice(0, 10);
   const scopeLabel = scope === 'all' ? 'historial' : 'consolidado';
-  return `noc-wave-fallas-${scopeLabel}-${datePart}.${extension}`;
+  return `noc-wave-fallas-${scopeLabel}-${periodPart}.${extension}`;
 }
