@@ -35,6 +35,7 @@ describe('buildDist static asset packager', () => {
     assert.equal(fs.existsSync(path.join(outDir, 'css', 'components.css')), true);
     assert.equal(fs.existsSync(path.join(outDir, 'js', 'main.js')), true);
     assert.equal(fs.existsSync(path.join(outDir, 'js', 'domain', 'records.js')), true);
+    assert.equal(fs.existsSync(path.join(outDir, 'js', 'ui', 'gestionView.js')), true);
 
     assert.equal(fs.existsSync(path.join(outDir, 'tests')), false);
     assert.equal(fs.existsSync(path.join(outDir, 'package.json')), false);
