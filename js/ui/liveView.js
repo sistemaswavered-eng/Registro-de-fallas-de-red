@@ -1,15 +1,24 @@
 import { NEW_CARD_HIGHLIGHT_MS } from '../config.js';
 import { escapeHtml, formatFriendlyDate } from '../domain/formatters.js';
-import { computeEventStats, getLocalDateKey, getStatusClass } from '../domain/records.js';
+import {
+  computeEventStats,
+  filterRecordsByMonth,
+  formatMonthLabel,
+  getAvailableMonths,
+  getLocalDateKey,
+  getLocalMonthKey,
+  getStatusClass,
+} from '../domain/records.js';
 import {
   expandMoreGroups,
   getConsolidated,
   isDateGroupOpen,
   setFilter,
+  setLiveMonth,
   store,
   toggleDateGroup,
 } from '../state/store.js';
-import { $ } from './dom.js';
+import { $, syncMonthSelectOptions } from './dom.js';
 import { renderIcon } from './icons.js';
 
 function getFriendlyStatusLabel(estado) {
@@ -156,12 +165,24 @@ function applyFilterSelection(estado) {
 
 export function renderLiveList() {
   const allConsolidated = getConsolidated();
-  const stats = computeEventStats(allConsolidated);
+  const currentMonth = getLocalMonthKey();
+  const months = getAvailableMonths(allConsolidated, { includeCurrentMonth: true });
+  const activeMonth = store.liveMonth;
+
+  syncMonthSelectOptions($('liveMonth'), months, {
+    selectedValue: activeMonth,
+    allLabel: 'Todos los meses',
+    allPosition: 'last',
+    currentMonth,
+  });
+
+  const monthlyEvents = filterRecordsByMonth(allConsolidated, activeMonth);
+  const stats = computeEventStats(monthlyEvents);
   updateTabCounts(stats);
   renderKpiCards(stats);
 
   const query = $('q').value.toLowerCase();
-  const filtered = allConsolidated.filter(
+  const filtered = monthlyEvents.filter(
     (r) =>
       (!store.filtro || r.estado === store.filtro) &&
       (!query || JSON.stringify(r).toLowerCase().includes(query))
@@ -172,9 +193,10 @@ export function renderLiveList() {
     .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
   const closed = filtered.filter((r) => r.estado === 'FINALIZACION');
 
+  const periodLabel = activeMonth ? formatMonthLabel(activeMonth) : 'Todos los meses';
   const subtitle = $('listSubtitle');
   if (subtitle) {
-    subtitle.textContent = `${filtered.length} de ${allConsolidated.length}`;
+    subtitle.textContent = `${filtered.length} de ${monthlyEvents.length} · ${periodLabel}`;
   }
 
   let html = '';
@@ -222,7 +244,7 @@ export function renderLiveList() {
   if (!filtered.length) {
     html = '<div class="empty">Sin eventos para mostrar.</div>';
   } else {
-    html += `<div class="panel-footer"><span>Mostrando <b>${filtered.length}</b> de <b>${allConsolidated.length}</b></span></div>`;
+    html += `<div class="panel-footer"><span>Mostrando <b>${filtered.length}</b> de <b>${monthlyEvents.length}</b> (${escapeHtml(periodLabel)})</span></div>`;
   }
 
   $('list').innerHTML = html;
@@ -251,6 +273,11 @@ export function showNewEventsBanner(nuevas) {
 
 export function initLiveView({ onOpenSheet, onOpenTicket, onGoToTickets }) {
   $('q').addEventListener('input', renderLiveList);
+
+  $('liveMonth')?.addEventListener('change', (event) => {
+    setLiveMonth(event.target.value || '');
+    renderLiveList();
+  });
 
   $('chips').addEventListener('click', (event) => {
     const chipBtn = event.target.closest('.filter-btn');

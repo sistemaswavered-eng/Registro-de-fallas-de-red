@@ -1,12 +1,20 @@
 import { escapeHtml, formatFriendlyDate, formatTicketText } from '../domain/formatters.js';
-import { computeEventStats, getStatusClass, prepareTicketEvents } from '../domain/records.js';
+import {
+  computeEventStats,
+  filterRecordsByMonth,
+  getAvailableMonths,
+  getLocalMonthKey,
+  getStatusClass,
+  prepareTicketEvents,
+} from '../domain/records.js';
 import { getConsolidated, store } from '../state/store.js';
-import { $, copyText, openMailto } from './dom.js';
+import { $, copyText, openMailto, syncMonthSelectOptions } from './dom.js';
 import { renderIcon } from './icons.js';
 
 const TICKET_PAGE_STEP = 8;
 let ticketStatus = '';
 let ticketPeriod = '';
+let ticketMonth = '';
 let ticketLimit = TICKET_PAGE_STEP;
 
 function getFriendlyStatusLabel(estado) {
@@ -98,13 +106,24 @@ export function openTicketFor(corr) {
 
 export function renderTicketTable() {
   const all = getConsolidated();
-  updateTicketCounts(computeEventStats(all));
+  const currentMonth = getLocalMonthKey();
+  const months = getAvailableMonths(all, { includeCurrentMonth: true });
+  ticketMonth = syncMonthSelectOptions($('tMonth'), months, {
+    selectedValue: ticketMonth,
+    allLabel: 'Todos los meses',
+    allPosition: 'first',
+    currentMonth,
+  });
+
+  const monthEvents = filterRecordsByMonth(all, ticketMonth);
+  updateTicketCounts(computeEventStats(monthEvents));
 
   const query = $('mSearch') ? $('mSearch').value : '';
   const filtered = prepareTicketEvents(all, {
     query,
     status: ticketStatus,
     period: ticketPeriod,
+    month: ticketMonth,
   });
 
   const container = $('tTable');
@@ -189,14 +208,41 @@ export function renderAutoInbox() {
 
 export function initTicketView() {
   const modal = $('ticketModal');
+  ticketStatus = '';
+  ticketPeriod = '';
+  ticketMonth = '';
+  ticketLimit = TICKET_PAGE_STEP;
+  syncTicketTabs();
 
   $('mSearch').addEventListener('input', () => {
     ticketLimit = TICKET_PAGE_STEP;
     renderTicketTable();
   });
 
+  $('tMonth')?.addEventListener('change', (event) => {
+    ticketMonth = event.target.value || '';
+    if (
+      ticketMonth &&
+      ticketMonth !== getLocalMonthKey() &&
+      (ticketPeriod === 'today' || ticketPeriod === '7d')
+    ) {
+      ticketPeriod = '';
+      if ($('tPeriod')) $('tPeriod').value = '';
+    }
+    ticketLimit = TICKET_PAGE_STEP;
+    renderTicketTable();
+  });
+
   $('tPeriod').addEventListener('change', (event) => {
     ticketPeriod = event.target.value;
+    if (
+      (ticketPeriod === 'today' || ticketPeriod === '7d') &&
+      ticketMonth &&
+      ticketMonth !== getLocalMonthKey()
+    ) {
+      ticketMonth = '';
+      if ($('tMonth')) $('tMonth').value = '';
+    }
     ticketLimit = TICKET_PAGE_STEP;
     renderTicketTable();
   });

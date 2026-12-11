@@ -390,6 +390,7 @@ function createMockDocument() {
     ['live', 'span'],
     ['liveTxt', 'span'],
     ['sub', 'div'],
+    ['liveMonth', 'select'],
     ['kpiGrid', 'div'],
     ['chips', 'div'],
     ['q', 'input'],
@@ -426,6 +427,7 @@ function createMockDocument() {
     ['btnGuardarCfg', 'button'],
     ['tChips', 'div'],
     ['mSearch', 'input'],
+    ['tMonth', 'select'],
     ['tPeriod', 'select'],
     ['tTable', 'div'],
     ['autoList', 'div'],
@@ -446,6 +448,7 @@ function createMockDocument() {
     ['btnCorreoCierre', 'button'],
     ['eScope', 'select'],
     ['eStatus', 'select'],
+    ['eMonth', 'select'],
     ['eSummary', 'div'],
     ['btnExportCsv', 'button'],
     ['btnExportJson', 'button'],
@@ -556,6 +559,39 @@ function createMockDocument() {
   const eStatusEl = elements.get('eStatus');
   addOption(eStatusEl, '', 'Todos', true);
 
+  const tPeriodEl = elements.get('tPeriod');
+  addOption(tPeriodEl, '', 'Todas las fechas', true);
+  addOption(tPeriodEl, 'today', 'Hoy');
+  addOption(tPeriodEl, '7d', 'Últimos 7 días');
+
+  const chipsEl = elements.get('chips');
+  for (const key of ['', 'INICIO', 'ACTUALIZACION', 'FINALIZACION']) {
+    const btn = createMockElement('button');
+    btn.classList.add('filter-btn');
+    if (key === '') btn.classList.add('active');
+    btn.dataset.e = key;
+    const countSpan = createMockElement('span');
+    countSpan.classList.add('tab-count');
+    countSpan.dataset.countFor = key;
+    countSpan.textContent = '0';
+    btn.appendChild(countSpan);
+    chipsEl.appendChild(btn);
+  }
+
+  const tChipsEl = elements.get('tChips');
+  for (const key of ['', 'ACTIVOS', 'INICIO', 'ACTUALIZACION', 'FINALIZACION']) {
+    const btn = createMockElement('button');
+    btn.classList.add('filter-btn');
+    if (key === '') btn.classList.add('active');
+    btn.dataset.ts = key;
+    const countSpan = createMockElement('span');
+    countSpan.classList.add('tab-count');
+    countSpan.dataset.tcount = key;
+    countSpan.textContent = '0';
+    btn.appendChild(countSpan);
+    tChipsEl.appendChild(btn);
+  }
+
   return {
     body,
     documentElement,
@@ -620,15 +656,20 @@ const {
   applySyncedRows,
   setApiBaseUrl,
   setCatalogs,
+  setFilter,
+  setLiveMonth,
   store,
 } = await import('../js/state/store.js');
+const { formatMonthLabel, getLocalMonthKey } = await import('../js/domain/records.js');
+const { initLiveView, renderLiveList } = await import('../js/ui/liveView.js');
+const { initExportView, updateExportSummary } = await import('../js/ui/exportView.js');
 const { populateOlts, initMultiselect } = await import('../js/ui/multiselect.js');
 const {
   initRegisterView,
   populateCatalogSelects,
 } = await import('../js/ui/registerView.js');
 const { initSheetModal, openSheet } = await import('../js/ui/sheetModal.js');
-const { initTicketView, openTicketFor } = await import('../js/ui/ticketView.js');
+const { initTicketView, openTicketFor, renderTicketTable } = await import('../js/ui/ticketView.js');
 const { initCierreView, prepareCierre } = await import('../js/ui/cierreView.js');
 const {
   closeGestionModal,
@@ -658,6 +699,8 @@ function resetTestEnv() {
   setApiBaseUrl('https://reset.example/api');
   setApiBaseUrl(DEFAULT_API_BASE);
   setCatalogs({ analistas: [], tiposFalla: [], equipos: [] });
+  setFilter('');
+  setLiveMonth(getLocalMonthKey());
   store.bandeja = [];
   store.editCorr = null;
   store.selCorr = null;
@@ -1484,5 +1527,184 @@ describe('gestionView catalog management CRUD', () => {
       /Ya existe un analista con ese nombre/
     );
     assert.equal(mockDoc.getElementById('gNewValue').value, 'David Moro');
+  });
+});
+
+describe('monthly filters across Vista General, Tickets, and Exportar Datos', () => {
+  beforeEach(resetTestEnv);
+
+  it('filters Vista General by current month by default, handles empty current month, and switches months cleanly', async () => {
+    const currentMonth = getLocalMonthKey();
+    const prevMonth = currentMonth === '2026-10' ? '2026-09' : '2026-10';
+    const currentDate = `${currentMonth}-05`;
+    const prevDate = `${prevMonth}-18`;
+
+    initLiveView({
+      onOpenSheet: () => {},
+      onOpenTicket: () => {},
+      onGoToTickets: () => {},
+    });
+
+    // Empty current month with only prior month event -> still selects current month with 0 KPIs
+    applySyncedRows([
+      {
+        dbId: 10,
+        id: 'EV-I-0000010',
+        estado: 'INICIO',
+        fecha: prevDate,
+        hora: '09:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Evento anterior',
+        timestamp: `${prevDate}T09:00:00-04:00`,
+      },
+    ]);
+    renderLiveList();
+
+    assert.equal(mockDoc.getElementById('liveMonth').value, currentMonth);
+    assert.equal(mockDoc.querySelectorAll('#chips [data-count-for]')[0].textContent, '0');
+    assert.match(mockDoc.getElementById('list').innerHTML, /Sin eventos para mostrar/);
+    assert.match(mockDoc.getElementById('listSubtitle').textContent, new RegExp(formatMonthLabel(currentMonth)));
+
+    // Add an event in current month -> shows only current month by default
+    applySyncedRows([
+      {
+        dbId: 10,
+        id: 'EV-I-0000010',
+        estado: 'INICIO',
+        fecha: prevDate,
+        hora: '09:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Evento anterior',
+        timestamp: `${prevDate}T09:00:00-04:00`,
+      },
+      {
+        dbId: 11,
+        id: 'EV-I-0000011',
+        estado: 'INICIO',
+        fecha: currentDate,
+        hora: '10:00',
+        tipoFalla: 'Afectación OLT',
+        olt: 'OLT6-ZONA1',
+        observacion: 'Evento actual',
+        timestamp: `${currentDate}T10:00:00-04:00`,
+      },
+    ]);
+    renderLiveList();
+
+    assert.equal(mockDoc.querySelectorAll('#chips [data-count-for]')[0].textContent, '1');
+    assert.match(mockDoc.getElementById('list').innerHTML, /EV-I-0000011/);
+    assert.doesNotMatch(mockDoc.getElementById('list').innerHTML, /EV-I-0000010/);
+
+    // Switch #liveMonth to prevMonth
+    mockDoc.getElementById('liveMonth').value = prevMonth;
+    await mockDoc.getElementById('liveMonth').dispatchEvent('change');
+    assert.equal(store.liveMonth, prevMonth);
+    assert.match(mockDoc.getElementById('list').innerHTML, /EV-I-0000010/);
+    assert.doesNotMatch(mockDoc.getElementById('list').innerHTML, /EV-I-0000011/);
+
+    // Switch #liveMonth to '' (Todos los meses)
+    mockDoc.getElementById('liveMonth').value = '';
+    await mockDoc.getElementById('liveMonth').dispatchEvent('change');
+    assert.equal(mockDoc.querySelectorAll('#chips [data-count-for]')[0].textContent, '2');
+    assert.match(mockDoc.getElementById('list').innerHTML, /EV-I-0000010/);
+    assert.match(mockDoc.getElementById('list').innerHTML, /EV-I-0000011/);
+  });
+
+  it('allows consulting Tickets by month and clears conflicting period/month filters', async () => {
+    const currentMonth = getLocalMonthKey();
+    const prevMonth = currentMonth === '2026-10' ? '2026-09' : '2026-10';
+    const todayIso = `${currentMonth}-11`;
+    const prevDate = `${prevMonth}-14`;
+
+    initTicketView();
+    applySyncedRows([
+      {
+        dbId: 20,
+        id: 'EV-I-0000020',
+        estado: 'INICIO',
+        fecha: prevDate,
+        hora: '08:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Previo',
+        timestamp: `${prevDate}T08:00:00-04:00`,
+      },
+      {
+        dbId: 21,
+        id: 'EV-I-0000021',
+        estado: 'FINALIZACION',
+        fecha: todayIso,
+        hora: '09:00',
+        tipoFalla: 'Afectación OLT',
+        olt: 'OLT6-ZONA1',
+        observacion: 'Actual',
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    renderTicketTable();
+
+    assert.equal(mockDoc.getElementById('tMonth').value, '');
+    assert.equal(mockDoc.querySelectorAll('#tChips [data-tcount]')[0].textContent, '2');
+
+    // Set conflicting period='today', then choose non-current month -> resets tPeriod to ''
+    mockDoc.getElementById('tPeriod').value = 'today';
+    await mockDoc.getElementById('tPeriod').dispatchEvent('change');
+
+    mockDoc.getElementById('tMonth').value = prevMonth;
+    await mockDoc.getElementById('tMonth').dispatchEvent('change');
+
+    assert.equal(mockDoc.getElementById('tPeriod').value, '');
+    assert.equal(mockDoc.querySelectorAll('#tChips [data-tcount]')[0].textContent, '1');
+    assert.match(mockDoc.getElementById('tTable').innerHTML, /EV-I-0000020/);
+    assert.doesNotMatch(mockDoc.getElementById('tTable').innerHTML, /EV-I-0000021/);
+
+    // Choosing period='today' while non-current month is active resets tMonth to ''
+    mockDoc.getElementById('tPeriod').value = 'today';
+    await mockDoc.getElementById('tPeriod').dispatchEvent('change');
+    assert.equal(mockDoc.getElementById('tMonth').value, '');
+    assert.match(mockDoc.getElementById('tTable').innerHTML, /EV-I-0000021/);
+  });
+
+  it('filters Exportar Datos summary by month', async () => {
+    const currentMonth = getLocalMonthKey();
+    const prevMonth = currentMonth === '2026-10' ? '2026-09' : '2026-10';
+    const prevDate = `${prevMonth}-10`;
+    const curDate = `${currentMonth}-03`;
+
+    applySyncedRows([
+      {
+        dbId: 30,
+        id: 'EV-I-0000030',
+        estado: 'INICIO',
+        fecha: prevDate,
+        hora: '08:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Previo',
+        timestamp: `${prevDate}T08:00:00-04:00`,
+      },
+      {
+        dbId: 31,
+        id: 'EV-I-0000031',
+        estado: 'INICIO',
+        fecha: curDate,
+        hora: '09:00',
+        tipoFalla: 'Afectación OLT',
+        olt: 'OLT6-ZONA1',
+        observacion: 'Actual',
+        timestamp: `${curDate}T09:00:00-04:00`,
+      },
+    ]);
+
+    initExportView();
+    assert.equal(mockDoc.getElementById('eMonth').value, '');
+    assert.match(mockDoc.getElementById('eSummary').textContent, /^2 evento\(s\) consolidado\(s\)/);
+
+    mockDoc.getElementById('eMonth').value = prevMonth;
+    await mockDoc.getElementById('eMonth').dispatchEvent('change');
+    assert.match(mockDoc.getElementById('eSummary').textContent, /^1 evento\(s\) consolidado\(s\)/);
+    assert.match(mockDoc.getElementById('eSummary').textContent, new RegExp(formatMonthLabel(prevMonth)));
   });
 });

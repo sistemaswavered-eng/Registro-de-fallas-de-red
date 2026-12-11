@@ -252,6 +252,13 @@
         <div class="banner" id="banner"></div>
 
         <div class="status-strip">
+          <div class="month-filter-control">
+            <label class="month-filter-label" for="liveMonth">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-calendar"></use></svg>
+              <span>Mes</span>
+            </label>
+            <select id="liveMonth" class="select-compact" aria-label="Filtrar vista general por mes"></select>
+          </div>
           <div class="update-info" id="sub">Conectando…</div>
         </div>
 
@@ -476,6 +483,9 @@
               <input id="mSearch" class="search-bar" placeholder="Buscar por ID, falla, HUB/OLT o ticket...">
             </div>
             <div class="panel-toolbar-actions">
+              <select id="tMonth" class="select-compact" aria-label="Filtrar tickets por mes">
+                <option value="">Todos los meses</option>
+              </select>
               <select id="tPeriod" class="select-compact" aria-label="Filtrar por fecha">
                 <option value="">Todas las fechas</option>
                 <option value="today">Hoy</option>
@@ -587,6 +597,12 @@
                 <option value="INICIO">INICIO</option>
                 <option value="ACTUALIZACION">ACTUALIZACION</option>
                 <option value="FINALIZACION">FINALIZACION</option>
+              </select>
+            </div>
+            <div>
+              <label for="eMonth">FILTRAR POR MES</label>
+              <select id="eMonth" aria-label="Filtrar exportación por mes">
+                <option value="">Todos los meses</option>
               </select>
             </div>
           </div>
