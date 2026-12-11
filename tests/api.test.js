@@ -246,7 +246,13 @@ describe('cierres endpoints', () => {
     assert.equal(calls[0].url, 'api/cierres');
     assert.equal(calls[0].opts.method, 'POST');
     assert.equal(calls[0].opts.headers['Content-Type'], 'application/json');
-    assert.deepEqual(res, { ok: true, persisted: true, id: 14 });
+    assert.deepEqual(res, {
+      ok: true,
+      persisted: true,
+      id: 14,
+      data: { id: 14, turno: 'DIURNO' },
+      storage: null,
+    });
   });
 
   it('saveCierreJornada handles 501 MIGRATION_REQUIRED gracefully without throwing', async () => {
@@ -313,7 +319,12 @@ describe('cierres endpoints', () => {
     assert.deepEqual(res, {
       data: [{ id: 1, turno: 'DIURNO' }],
       migrationRequired: false,
+      storage: null,
     });
+
+    const filteredRes = await fetchCierres('api', { limit: 50, month: '2026-11' }, mockFetch);
+    assert.match(calls[1].url, /^api\/cierres\?limit=50&month=2026-11&t=\d+$/);
+    assert.equal(filteredRes.data.length, 1);
   });
 });
 
@@ -378,7 +389,13 @@ describe('2xx invalid JSON or non-object payload handling', () => {
     });
 
     const res = await saveCierreJornada('api', { turno: 'DIURNO' }, mock204Fetch);
-    assert.deepEqual(res, { ok: true, persisted: true, id: null });
+    assert.deepEqual(res, {
+      ok: true,
+      persisted: true,
+      id: null,
+      data: null,
+      storage: null,
+    });
   });
 });
 

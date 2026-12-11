@@ -8,10 +8,12 @@ import {
 import {
   loadApiBaseUrl,
   loadCatalogs,
+  loadCierresHistory,
   loadTheme,
   migrateDatabaseStorage,
   saveApiBaseUrl,
   saveCatalogs,
+  saveCierresHistory,
   saveTheme,
 } from '../js/services/storage.js';
 
@@ -189,5 +191,28 @@ describe('theme storage', () => {
       },
     };
     assert.equal(saveTheme('dark', brokenStorage), false);
+  });
+});
+
+describe('cierres history storage', () => {
+  it('returns empty array when unset, malformed, or non-array', () => {
+    assert.deepEqual(loadCierresHistory(createMemoryStorage()), []);
+    assert.deepEqual(
+      loadCierresHistory(createMemoryStorage({ [`${STORAGE_KEY}_cierres`]: '{bad' })),
+      []
+    );
+    assert.deepEqual(
+      loadCierresHistory(createMemoryStorage({ [`${STORAGE_KEY}_cierres`]: '{"a":1}' })),
+      []
+    );
+  });
+
+  it('persists and loads structured cierres history array', () => {
+    const mockStorage = createMemoryStorage();
+    const items = [
+      { id: 'cierre-1', turno: 'Diurno', fecha: '11/12/2026', fechaIso: '2026-12-11' },
+    ];
+    saveCierresHistory(items, mockStorage);
+    assert.deepEqual(loadCierresHistory(mockStorage), items);
   });
 });

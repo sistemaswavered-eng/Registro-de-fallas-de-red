@@ -39,11 +39,15 @@ const {
   applyIncrementalRows,
   applySyncedRows,
   markOwnRecord,
+  prependCierre,
   setApiBaseUrl,
   setCapabilities,
   setCatalogs,
+  setCierres,
+  setLiveMonth,
   store,
 } = await import('../js/state/store.js');
+const { getLocalMonthKey } = await import('../js/domain/records.js');
 
 after(() => {
   if (originalLocalStorage) {
@@ -282,5 +286,35 @@ describe('store state management for MySQL sync', () => {
     assert.equal(memoryStorage.getItem(`${STORAGE_KEY}_api_base`), DEFAULT_API_BASE);
     assert.equal(store.rows.length, 0);
     assert.equal(store.lastDbId, 0);
+  });
+
+  it('tracks liveMonth and cierres history with deduplication and API base reset', () => {
+    resetStoreState();
+
+    assert.equal(store.liveMonth, getLocalMonthKey());
+    store.maxGrupos = 16;
+    assert.equal(setLiveMonth('2026-11'), '2026-11');
+    assert.equal(store.liveMonth, '2026-11');
+    assert.equal(store.maxGrupos, 4);
+
+    setCierres([
+      { id: 'cierre-1', turno: 'Diurno', fecha: '10/12/2026' },
+      { id: 'cierre-2', dbId: 5, turno: 'Nocturno', fecha: '10/12/2026' },
+    ]);
+    assert.equal(store.cierres.length, 2);
+
+    // Prepend duplicate id replaces existing entry at front
+    prependCierre({ id: 'cierre-1', turno: 'Diurno', fecha: '10/12/2026', analista: 'David' });
+    assert.equal(store.cierres.length, 2);
+    assert.equal(store.cierres[0].analista, 'David');
+
+    // Prepend matching dbId replaces existing entry
+    prependCierre({ id: 'cierre-2-updated', dbId: 5, turno: 'Nocturno', fecha: '10/12/2026' });
+    assert.equal(store.cierres.length, 2);
+    assert.equal(store.cierres[0].id, 'cierre-2-updated');
+
+    // Switching API base clears cierres
+    setApiBaseUrl('https://other.example/api');
+    assert.deepEqual(store.cierres, []);
   });
 });
