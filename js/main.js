@@ -31,7 +31,6 @@ import {
   initTicketView,
   openTicketFor,
   renderTicketTable,
-  renderAutoInbox,
   showDirectTicket,
 } from './ui/ticketView.js';
 
@@ -187,7 +186,6 @@ export async function sync(full = false, { manual = full } = {}) {
       const latest = nuevas[nuevas.length - 1];
       showNewEventsBanner(nuevas);
       showToast(`${latest.id} · ticket generado`, 'bell');
-      renderAutoInbox();
     }
 
     if (changed) {
@@ -253,7 +251,6 @@ export function bootstrap() {
 
   initRegisterView({
     onEventRegistered: (normalizedRecord) => {
-      renderAutoInbox();
       refreshAllViews();
       sync(false);
       showDirectTicket(formatTicketText(normalizedRecord), normalizedRecord);
@@ -279,7 +276,6 @@ export function bootstrap() {
 
   initSheetModal({
     onSaved: (savedRecord) => {
-      renderAutoInbox();
       refreshAllViews();
       sync(false);
       if (savedRecord) {
@@ -292,7 +288,6 @@ export function bootstrap() {
   });
 
   populateCatalogSelects(store.catalogs);
-  renderAutoInbox();
   refreshAllViews();
   fillDefaultDateTime();
   handleEstadoChange();

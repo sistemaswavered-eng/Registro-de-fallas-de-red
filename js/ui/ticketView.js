@@ -1,7 +1,6 @@
 import { escapeHtml, formatFriendlyDate, formatTicketText } from '../domain/formatters.js';
 import {
   computeEventStats,
-  filterRecordsByMonth,
   getAvailableMonths,
   getLocalMonthKey,
   getStatusClass,
@@ -14,7 +13,6 @@ import { renderIcon } from './icons.js';
 const TICKET_PAGE_STEP = 8;
 let ticketStatus = '';
 let ticketPeriod = '';
-let ticketMonth = '';
 let ticketLimit = TICKET_PAGE_STEP;
 
 function getFriendlyStatusLabel(estado) {
@@ -108,22 +106,25 @@ export function renderTicketTable() {
   const all = getConsolidated();
   const currentMonth = getLocalMonthKey();
   const months = getAvailableMonths(all, { includeCurrentMonth: true });
-  ticketMonth = syncMonthSelectOptions($('tMonth'), months, {
-    selectedValue: ticketMonth,
-    allLabel: 'Todos los meses',
+  ticketPeriod = syncMonthSelectOptions($('tPeriod'), months, {
+    selectedValue: ticketPeriod,
+    allLabel: 'Todas las fechas',
     allPosition: 'first',
     currentMonth,
+    extraOptions: [
+      { value: 'today', label: 'Hoy' },
+      { value: '7d', label: 'Últimos 7 días' },
+    ],
   });
 
-  const monthEvents = filterRecordsByMonth(all, ticketMonth);
-  updateTicketCounts(computeEventStats(monthEvents));
+  const periodEvents = prepareTicketEvents(all, { period: ticketPeriod });
+  updateTicketCounts(computeEventStats(periodEvents));
 
   const query = $('mSearch') ? $('mSearch').value : '';
   const filtered = prepareTicketEvents(all, {
     query,
     status: ticketStatus,
     period: ticketPeriod,
-    month: ticketMonth,
   });
 
   const container = $('tTable');
@@ -183,34 +184,10 @@ export function renderTicketTable() {
   container.innerHTML = head + rowsHtml + moreBtn + footer;
 }
 
-export function renderAutoInbox() {
-  const container = $('autoList');
-  if (!store.bandeja.length) {
-    container.innerHTML = '<div class="empty">Aún no hay tickets automáticos.</div>';
-    return;
-  }
-
-  container.innerHTML = store.bandeja
-    .slice(0, 5)
-    .map(
-      (item, idx) =>
-        `<div class="mini">
-          <div class="m1">${escapeHtml(item.id || '')} · ${escapeHtml(new Date(item.ts).toLocaleString('es-VE'))}</div>
-          <div class="m2">${escapeHtml(item.texto).slice(0, 240)}…</div>
-          <div class="acts mt-sm">
-            <button type="button" class="btn-action btn-update" data-open-auto="${idx}">${renderIcon('ticket', 'icon-sm')}Ver</button>
-            <button type="button" class="btn-action btn-ticket" data-copy-auto="${idx}">${renderIcon('copy', 'icon-sm')}Copiar</button>
-          </div>
-        </div>`
-    )
-    .join('');
-}
-
 export function initTicketView() {
   const modal = $('ticketModal');
   ticketStatus = '';
   ticketPeriod = '';
-  ticketMonth = '';
   ticketLimit = TICKET_PAGE_STEP;
   syncTicketTabs();
 
@@ -219,30 +196,8 @@ export function initTicketView() {
     renderTicketTable();
   });
 
-  $('tMonth')?.addEventListener('change', (event) => {
-    ticketMonth = event.target.value || '';
-    if (
-      ticketMonth &&
-      ticketMonth !== getLocalMonthKey() &&
-      (ticketPeriod === 'today' || ticketPeriod === '7d')
-    ) {
-      ticketPeriod = '';
-      if ($('tPeriod')) $('tPeriod').value = '';
-    }
-    ticketLimit = TICKET_PAGE_STEP;
-    renderTicketTable();
-  });
-
   $('tPeriod').addEventListener('change', (event) => {
-    ticketPeriod = event.target.value;
-    if (
-      (ticketPeriod === 'today' || ticketPeriod === '7d') &&
-      ticketMonth &&
-      ticketMonth !== getLocalMonthKey()
-    ) {
-      ticketMonth = '';
-      if ($('tMonth')) $('tMonth').value = '';
-    }
+    ticketPeriod = event.target.value || '';
     ticketLimit = TICKET_PAGE_STEP;
     renderTicketTable();
   });
@@ -291,29 +246,5 @@ export function initTicketView() {
   $('btnMailTicket').addEventListener('click', () => {
     const title = $('tmTitle').textContent || 'Evento';
     openMailto(`REPORTE NOC · ${title}`, $('mPrev').textContent);
-  });
-
-  $('autoList').addEventListener('click', (event) => {
-    const openBtn = event.target.closest('[data-open-auto]');
-    if (openBtn) {
-      const index = parseInt(openBtn.dataset.openAuto, 10);
-      const entry = store.bandeja[index];
-      if (entry) {
-        openTicketModal({
-          title: entry.id ? `Ticket · ${entry.id}` : 'Ticket automático',
-          subtitle: new Date(entry.ts).toLocaleString('es-VE'),
-          text: entry.texto,
-        });
-      }
-      return;
-    }
-
-    const copyBtn = event.target.closest('[data-copy-auto]');
-    if (!copyBtn) return;
-    const index = parseInt(copyBtn.dataset.copyAuto, 10);
-    const entry = store.bandeja[index];
-    if (entry) {
-      copyText(entry.texto);
-    }
   });
 }

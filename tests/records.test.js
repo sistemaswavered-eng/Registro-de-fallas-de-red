@@ -935,6 +935,10 @@ describe('records domain logic', () => {
       prepareTicketEvents(events, { month: '2026-11' }).map((e) => e.id),
       ['EV-I-0000001']
     );
+    assert.deepEqual(
+      prepareTicketEvents(events, { period: '2026-11' }).map((e) => e.id),
+      ['EV-I-0000001']
+    );
     assert.equal(prepareTicketEvents(events, { month: '' }).length, 2);
   });
 });

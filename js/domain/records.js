@@ -533,8 +533,9 @@ export function prepareTicketEvents(
 
   let list = filterTicketEvents(events, query);
 
-  if (month) {
-    list = filterRecordsByMonth(list, month);
+  const effectiveMonth = month || (isValidMonthKey(period) ? period : '');
+  if (effectiveMonth) {
+    list = filterRecordsByMonth(list, effectiveMonth);
   }
 
   if (status === 'ACTIVOS') {

@@ -65,11 +65,17 @@ export function syncMonthSelectOptions(
     allLabel = 'Todos los meses',
     allPosition = 'first',
     currentMonth = '',
+    extraOptions = [],
   } = {}
 ) {
   if (!selectEl) return '';
   const list = Array.isArray(months) ? [...months] : [];
-  if (selectedValue && !list.includes(selectedValue)) {
+  const extraList = Array.isArray(extraOptions)
+    ? extraOptions.filter((item) => item && item.value !== undefined)
+    : [];
+  const extraValues = new Set(extraList.map((item) => String(item.value)));
+
+  if (selectedValue && !extraValues.has(selectedValue) && !list.includes(selectedValue)) {
     list.push(selectedValue);
     list.sort((a, b) => b.localeCompare(a));
   }
@@ -84,6 +90,9 @@ export function syncMonthSelectOptions(
   selectEl.innerHTML = '';
   if (allPosition === 'first') {
     appendOpt('', allLabel);
+    extraList.forEach((item) => {
+      appendOpt(String(item.value), String(item.label ?? item.value));
+    });
   }
   list.forEach((monthKey) => {
     const label = formatMonthLabel(monthKey);
@@ -93,10 +102,13 @@ export function syncMonthSelectOptions(
     );
   });
   if (allPosition === 'last') {
+    extraList.forEach((item) => {
+      appendOpt(String(item.value), String(item.label ?? item.value));
+    });
     appendOpt('', allLabel);
   }
 
-  const validValues = new Set(['', ...list]);
+  const validValues = new Set(['', ...extraValues, ...list]);
   const nextValue = validValues.has(selectedValue) ? selectedValue : '';
   selectEl.value = nextValue;
   return nextValue;
