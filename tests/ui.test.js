@@ -449,7 +449,6 @@ function createMockDocument() {
     ['btnTopNew', 'button'],
     ['pLive', 'section'],
     ['pNoc', 'section'],
-    ['pNew', 'section'],
     ['pTicket', 'section'],
     ['pCierre', 'section'],
     ['pExport', 'section'],
@@ -550,6 +549,11 @@ function createMockDocument() {
     ['btnCloseTicketModal', 'button'],
     ['btnCloseTicketFooter', 'button'],
     ['btnCopyTicket', 'button'],
+    ['registerModal', 'div'],
+    ['rmTitle', 'h3'],
+    ['rmSubtitle', 'div'],
+    ['btnCloseRegisterModal', 'button'],
+    ['btnCancelRegisterModal', 'button'],
     ['gTabs', 'div'],
     ['gSectionTitle', 'h2'],
     ['gSectionSubtitle', 'p'],
@@ -596,6 +600,9 @@ function createMockDocument() {
     ['btnNocNotif', 'button'],
     ['nocNotifBadge', 'span'],
     ['nocNotifPanel', 'div'],
+    ['pushNotifBar', 'div'],
+    ['pushStatusText', 'span'],
+    ['btnPushToggle', 'button'],
     ['btnNocNotifClear', 'button'],
     ['nocNotifList', 'div'],
     ['btnNocNotifGoNoc', 'button'],
@@ -606,13 +613,13 @@ function createMockDocument() {
     register(id, tag);
   }
 
-  for (const id of ['pLive', 'pNoc', 'pNew', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+  for (const id of ['pLive', 'pNoc', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
 
   const sidebarEl = elements.get('sidebar');
-  for (const go of ['live', 'noc', 'new', 'ticket', 'cierre', 'export', 'gestion']) {
+  for (const go of ['live', 'noc', 'ticket', 'cierre', 'export', 'gestion']) {
     const navBtn = createMockElement('button');
     navBtn.classList.add('nav-item');
     if (go === 'live') navBtn.classList.add('active');
@@ -813,7 +820,9 @@ const { initLiveView, renderLiveList } = await import('../js/ui/liveView.js');
 const { initExportView, updateExportSummary } = await import('../js/ui/exportView.js');
 const { populateOlts, initMultiselect } = await import('../js/ui/multiselect.js');
 const {
+  closeRegisterModal,
   initRegisterView,
+  openRegisterModal,
   populateCatalogSelects,
 } = await import('../js/ui/registerView.js');
 const { initSheetModal, openSheet } = await import('../js/ui/sheetModal.js');
@@ -839,6 +848,16 @@ const {
   stopNocPolling,
 } = await import('../js/ui/nocView.js');
 const { playNotificationSound, resetNotificationAudio } = await import('../js/ui/sound.js');
+const {
+  disablePushNotifications,
+  enablePushNotifications,
+  getActivePushEndpoint,
+  getPushState,
+  initPushNotifications,
+  notifyEventsPush,
+  notifyNocOrdersPush,
+  resetPushNotificationsState,
+} = await import('../js/ui/pushNotifications.js');
 const { bootstrap, loadCatalogsFromApi, sync } = await import('../js/main.js');
 
 after(() => {
@@ -868,6 +887,9 @@ function resetTestEnv() {
   clearedIntervals.length = 0;
   stopNocPolling();
   resetNocViewState();
+  resetPushNotificationsState();
+  mockDoc.visibilityState = 'visible';
+  memoryStorage.removeItem(`${STORAGE_KEY}_push_enabled`);
   globalThis.confirm = () => true;
   globalThis.fetch = async (url) => {
     throw new Error(`Unexpected fetch: ${url}`);
@@ -878,13 +900,27 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=51/);
-    assert.match(html, /css\/layout\.css\?v=51/);
-    assert.match(html, /css\/components\.css\?v=51/);
-    assert.match(html, /js\/main\.js\?v=51/);
-    assert.doesNotMatch(html, /\?v=50/);
+    assert.match(html, /css\/variables\.css\?v=54/);
+    assert.match(html, /css\/layout\.css\?v=54/);
+    assert.match(html, /css\/components\.css\?v=54/);
+    assert.match(html, /js\/main\.js\?v=54/);
+    assert.doesNotMatch(html, /\?v=53/);
+    assert.match(html, /<link rel="manifest" href="manifest\.webmanifest">/);
+    assert.equal(fs.existsSync(path.join(process.cwd(), 'manifest.webmanifest')), true);
+    assert.equal(fs.existsSync(path.join(process.cwd(), 'sw.js')), true);
+    assert.match(fs.readFileSync(path.join(process.cwd(), 'sw.js'), 'utf8'), /NOC_PUSH_RECEIVED/);
     assert.equal(fs.existsSync(path.join(process.cwd(), NOC_NOTIFICATION_SOUND_URL)), true);
     assert.match(html, /data-go="noc"/);
+    assert.match(html, /id="pushNotifBar"/);
+    assert.match(html, /id="pushStatusText"/);
+    assert.match(html, /id="btnPushToggle"/);
+    assert.doesNotMatch(html, /id="pNew"/);
+    assert.doesNotMatch(html, /data-go="new"/);
+    assert.match(html, /id="registerModal"/);
+    assert.match(html, /class="sbox sbox--register"/);
+    assert.match(html, /id="btnCloseRegisterModal"/);
+    assert.match(html, /id="btnCancelRegisterModal"/);
+    assert.match(html, /id="btnRegistrar"/);
     assert.match(html, /id="pNoc"/);
     assert.match(html, /id="nocDetailModal"/);
     assert.match(html, /id="btnNocNotif"/);
@@ -1038,6 +1074,8 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
       },
       onConfigSaved: () => {},
     });
+    openRegisterModal();
+    assert.equal(mockDoc.getElementById('registerModal').classList.contains('show'), true);
 
     // Populate required fields
     mockDoc.getElementById('estado').value = 'INICIO';
@@ -1048,7 +1086,7 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
     mockDoc.getElementById('obs').value = 'Corte troncal';
     mockDoc.querySelectorAll('#msOpts input')[0].checked = true;
 
-    // 1) Error case: must NOT add phantom record or clear form
+    // 1) Error case: must NOT add phantom record, clear form, or close modal
     globalThis.fetch = async () => ({
       ok: false,
       status: 500,
@@ -1059,6 +1097,7 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
     assert.equal(store.rows.length, 0);
     assert.equal(registeredRecord, null);
     assert.equal(mockDoc.getElementById('obs').value, 'Corte troncal');
+    assert.equal(mockDoc.getElementById('registerModal').classList.contains('show'), true);
     assert.match(mockDoc.getElementById('toast').innerHTML, /Error de base de datos/);
 
     // 2) Success case: sends JSON payload with clientUid and id: ''
@@ -1098,10 +1137,11 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
     assert.equal(store.rows[0].dbId, 407);
     assert.equal(registeredRecord?.id, 'EV-I-0000407');
     assert.equal(mockDoc.getElementById('obs').value, '');
+    assert.equal(mockDoc.getElementById('registerModal').classList.contains('show'), false);
     assert.match(mockDoc.getElementById('toast').innerHTML, /EV-I-0000407 registrado/);
   });
 
-  it('submits follow-up update from #pNew with existing correlativo, fechaAccion, horaAccion, and clientUid', async () => {
+  it('submits follow-up update from #registerModal with existing correlativo, fechaAccion, horaAccion, and clientUid', async () => {
     initMultiselect();
     populateOlts([], [{ id: 1, descripcion: 'HUB-CARUPANO' }]);
     applySyncedRows([
@@ -1271,6 +1311,104 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
     idEl.value = 'EV-I-0000501';
     await idEl.dispatchEvent('input');
     assert.equal(obsEl.value, 'Se restableció la energía eléctrica en el HUB');
+  });
+
+  it('opens #registerModal from #btnTopNew, preserves drafts on reopen, and closes on controls, backdrop, and Escape', async () => {
+    setApiBaseUrl('https://noc.example/api');
+    initRegisterView({
+      onEventRegistered: () => {},
+      onConfigSaved: () => {},
+    });
+
+    const modal = mockDoc.getElementById('registerModal');
+    const msOlt = mockDoc.getElementById('msOlt');
+    const obsEl = mockDoc.getElementById('obs');
+    obsEl.classList.add('field-invalid');
+    obsEl.setAttribute('aria-invalid', 'true');
+
+    openRegisterModal();
+    assert.equal(modal.classList.contains('show'), true);
+    assert.equal(mockDoc.getElementById('cfgApiBase').value, 'https://noc.example/api');
+    assert.equal(obsEl.classList.contains('field-invalid'), false);
+    assert.ok(mockDoc.getElementById('fecha').value);
+    assert.ok(mockDoc.getElementById('hora').value);
+
+    // Draft is preserved if modal is closed and reopened
+    mockDoc.getElementById('estado').value = 'INICIO';
+    obsEl.value = 'Borrador en curso';
+    await mockDoc.getElementById('btnCloseRegisterModal').click();
+    assert.equal(modal.classList.contains('show'), false);
+
+    openRegisterModal();
+    assert.equal(modal.classList.contains('show'), true);
+    assert.equal(obsEl.value, 'Borrador en curso');
+
+    // Cancel button closes modal
+    await mockDoc.getElementById('btnCancelRegisterModal').click();
+    assert.equal(modal.classList.contains('show'), false);
+
+    // Backdrop click closes modal
+    openRegisterModal();
+    await modal.dispatchEvent({ type: 'click', target: modal });
+    assert.equal(modal.classList.contains('show'), false);
+
+    // Escape closes #msOlt dropdown first, then #registerModal on second Escape
+    openRegisterModal();
+    msOlt.classList.add('open');
+    await mockDoc.dispatchDocEvent('keydown', { key: 'Escape' });
+    assert.equal(msOlt.classList.contains('open'), false);
+    assert.equal(modal.classList.contains('show'), true);
+
+    await mockDoc.dispatchDocEvent('keydown', { key: 'Escape' });
+    assert.equal(modal.classList.contains('show'), false);
+
+    // Close helper also works directly
+    openRegisterModal();
+    closeRegisterModal();
+    assert.equal(modal.classList.contains('show'), false);
+
+    // After bootstrap(), clicking #btnTopNew opens #registerModal while keeping #pLive active
+    globalThis.fetch = async (url) => {
+      if (url.startsWith('api/catalogs')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, data: { analistas: [], tiposFalla: [], equipos: [] } }),
+        };
+      }
+      if (url.startsWith('api/registros')) {
+        return { ok: true, status: 200, json: async () => ({ ok: true, data: [], maxId: 0, totalCount: 0 }) };
+      }
+      if (url.startsWith('api/noc/ordenes')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: [],
+            totalCount: 0,
+            returnedCount: 0,
+            truncated: false,
+            fetchedAt: '2026-12-11T18:00:00.000Z',
+            fromCache: false,
+          }),
+        };
+      }
+      if (url.startsWith('api/push/public-key')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, configured: false, publicKey: '' }),
+        };
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    bootstrap();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await mockDoc.getElementById('btnTopNew').click();
+    assert.equal(mockDoc.getElementById('registerModal').classList.contains('show'), true);
+    assert.equal(mockDoc.getElementById('pLive').classList.contains('on'), true);
   });
 });
 
@@ -1651,6 +1789,13 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
             fetchedAt: '2026-12-11T18:00:00.000Z',
             fromCache: false,
           }),
+        };
+      }
+      if (url.startsWith('api/push/public-key')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, configured: false, publicKey: '' }),
         };
       }
       throw new Error(`Unexpected fetch URL: ${url}`);
@@ -2580,7 +2725,8 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
     const nocInterval = intervalCalls.find((c) => c.ms === 60000);
     assert.ok(nocInterval, 'Expected 60000 ms polling interval');
 
-    // Trigger tick -> starts 2nd fetch, held open
+    // Trigger tick while tab is in background (visibilityState === 'hidden') -> must STILL poll
+    mockDoc.visibilityState = 'hidden';
     const tickPromise = nocInterval.fn();
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(fetchCount, 2);
@@ -2591,6 +2737,7 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
 
     releaseSecond();
     await tickPromise;
+    mockDoc.visibilityState = 'visible';
 
     stopNocPolling();
     assert.ok(clearedIntervals.includes(nocInterval.id));
@@ -2806,5 +2953,224 @@ describe('notification sound player', () => {
         globalThis.Audio = origAudio;
       }
     }
+  });
+});
+
+describe('Push notifications UI and fallback integration', () => {
+  beforeEach(resetTestEnv);
+
+  it('handles unsupported browsers and denied Notification permissions cleanly', async () => {
+    initPushNotifications({ envOverrides: { Notification: null } });
+    assert.equal(getPushState().supported, false);
+    assert.equal(mockDoc.getElementById('pushStatusText').textContent, 'No compatible');
+    assert.equal(mockDoc.getElementById('btnPushToggle').disabled, true);
+
+    resetTestEnv();
+    class DeniedNotification {
+      static permission = 'default';
+      static async requestPermission() {
+        DeniedNotification.permission = 'denied';
+        return 'denied';
+      }
+    }
+    initPushNotifications({ envOverrides: { Notification: DeniedNotification } });
+    await mockDoc.getElementById('btnPushToggle').click();
+    assert.equal(getPushState().mode, 'denied');
+    assert.equal(mockDoc.getElementById('pushStatusText').textContent, 'Bloqueadas en navegador');
+    assert.equal(mockDoc.getElementById('btnPushToggle').disabled, true);
+  });
+
+  it('falls back to browser desktop Notification API when VAPID is unconfigured and handles click callbacks', async () => {
+    const shown = [];
+    const clickedData = [];
+    let focused = 0;
+
+    class MockNotification {
+      static permission = 'default';
+      static async requestPermission() {
+        MockNotification.permission = 'granted';
+        return 'granted';
+      }
+      constructor(title, options) {
+        this.title = title;
+        this.options = options;
+        this.onclick = null;
+        this.closed = false;
+        shown.push(this);
+      }
+      close() {
+        this.closed = true;
+      }
+    }
+
+    initPushNotifications({
+      onNotificationClick: (data) => clickedData.push(data),
+      envOverrides: {
+        Notification: MockNotification,
+        window: { focus: () => { focused += 1; } },
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, configured: false, publicKey: '' }),
+        }),
+      },
+    });
+
+    const state = await enablePushNotifications();
+    assert.equal(state.enabled, true);
+    assert.equal(state.mode, 'local');
+    assert.equal(mockDoc.getElementById('pushStatusText').textContent, 'Activas (navegador)');
+    assert.equal(mockDoc.getElementById('btnPushToggle').textContent, 'Desactivar');
+
+    await notifyEventsPush([
+      {
+        dbId: 77,
+        id: 'EV-I-0000077',
+        corr: '0000077',
+        estado: 'INICIO',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+      },
+    ]);
+    assert.equal(shown.length, 1);
+    assert.equal(shown[0].title, 'Nuevo evento NOC');
+    assert.equal(shown[0].options.tag, 'noc-registro-77');
+    assert.match(shown[0].options.body, /EV-I-0000077/);
+
+    shown[0].onclick();
+    assert.equal(focused, 1);
+    assert.equal(shown[0].closed, true);
+    assert.deepEqual(clickedData, [
+      { type: 'registro', id: 'EV-I-0000077', corr: '0000077', dbId: 77 },
+    ]);
+
+    await notifyNocOrdersPush([
+      {
+        idOrden: 'ORD-55',
+        nroOrden: 'WM5500',
+        cliente: 'Cliente Push',
+        grupoTrabajo: 'Soporte nivel 2',
+        tipoOrden: 'ORDEN DE RECLAMOS WAVE',
+      },
+    ]);
+    assert.equal(shown.length, 2);
+    assert.equal(shown[1].title, 'Nueva orden SAE: WM5500');
+    assert.equal(shown[1].options.tag, 'noc-order-ORD-55');
+  });
+
+  it('registers Service Worker, subscribes to PushManager with VAPID public key, handles SW click messages, and unsubscribes', async () => {
+    const shownSw = [];
+    const clicked = [];
+    const received = [];
+    const fetchCalls = [];
+    const swListeners = new Map();
+    let unsubscribed = false;
+
+    const validPubKeyBytes = new Uint8Array(65);
+    validPubKeyBytes[0] = 0x04;
+    const validPubKeyB64 = Buffer.from(validPubKeyBytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+
+    const mockSubscription = {
+      endpoint: 'https://push.example/sub/browser-1',
+      toJSON: () => ({
+        endpoint: 'https://push.example/sub/browser-1',
+        keys: { p256dh: 'BTestKey', auth: 'AuthSecret' },
+      }),
+      unsubscribe: async () => {
+        unsubscribed = true;
+        return true;
+      },
+    };
+
+    const mockReg = {
+      pushManager: {
+        getSubscription: async () => null,
+        subscribe: async (opts) => {
+          assert.equal(opts.userVisibleOnly, true);
+          assert.equal(opts.applicationServerKey.length, 65);
+          return mockSubscription;
+        },
+      },
+      showNotification: async (title, opts) => {
+        shownSw.push({ title, opts });
+      },
+    };
+
+    class GrantedNotification {
+      static permission = 'granted';
+    }
+
+    initPushNotifications({
+      onNotificationClick: (data) => clicked.push(data),
+      onPushReceived: (data) => received.push(data),
+      envOverrides: {
+        Notification: GrantedNotification,
+        navigator: {
+          serviceWorker: {
+            register: async (swUrl) => {
+              assert.equal(swUrl, './sw.js');
+              return mockReg;
+            },
+            addEventListener: (type, fn) => {
+              swListeners.set(type, fn);
+            },
+          },
+        },
+        fetchImpl: async (url, opts) => {
+          fetchCalls.push({ url, opts });
+          if (url.startsWith('api/push/public-key')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ ok: true, configured: true, publicKey: validPubKeyB64 }),
+            };
+          }
+          if (url === 'api/push/subscribe') {
+            return {
+              ok: true,
+              status: 201,
+              json: async () => ({ ok: true, subscribed: true }),
+            };
+          }
+          if (url === 'api/push/unsubscribe') {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ ok: true, unsubscribed: true, deleted: true }),
+            };
+          }
+          throw new Error(`Unexpected fetch: ${url}`);
+        },
+      },
+    });
+
+    const state = await enablePushNotifications();
+    assert.equal(state.enabled, true);
+    assert.equal(state.mode, 'web-push');
+    assert.equal(getActivePushEndpoint(), 'https://push.example/sub/browser-1');
+    assert.equal(mockDoc.getElementById('pushStatusText').textContent, 'Activas (2° plano)');
+    assert.ok(fetchCalls.some((c) => c.url === 'api/push/subscribe'));
+
+    await notifyNocOrdersPush([{ idOrden: 'ORD-88', nroOrden: 'WM8800', cliente: 'SW Client' }]);
+    assert.equal(shownSw.length, 1);
+    assert.equal(shownSw[0].title, 'Nueva orden SAE: WM8800');
+
+    // Simulate notificationclick and push wake-up postMessage from Service Worker
+    swListeners.get('message')?.({ data: { type: 'NOC_PUSH_RECEIVED', data: { type: 'noc-order', orderId: 'ORD-88' } } });
+    assert.deepEqual(received, [{ type: 'noc-order', orderId: 'ORD-88' }]);
+    swListeners.get('message')?.({ data: { type: 'NOC_PUSH_CLICK', data: { type: 'noc-order', orderId: 'ORD-88' } } });
+    assert.deepEqual(clicked, [{ type: 'noc-order', orderId: 'ORD-88' }]);
+
+    // Update mock getSubscription to return active subscription on disable
+    mockReg.pushManager.getSubscription = async () => mockSubscription;
+    const disabledState = await disablePushNotifications();
+    assert.equal(disabledState.enabled, false);
+    assert.equal(unsubscribed, true);
+    assert.equal(getActivePushEndpoint(), '');
+    assert.ok(fetchCalls.some((c) => c.url === 'api/push/unsubscribe'));
   });
 });

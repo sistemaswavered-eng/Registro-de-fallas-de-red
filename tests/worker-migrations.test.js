@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createD1Mock } from './helpers/d1Mock.js';
 
 describe('D1 SQLite migrations and catalog seeds', () => {
-  it('creates all 5 tables with expected columns, unique constraints, and seeds 14 analistas, 8 tipos_de_fallas, and 50 equipos idempotently', async () => {
+  it('creates all 7 tables with expected columns, unique constraints, and seeds 14 analistas, 8 tipos_de_fallas, and 50 equipos idempotently', async () => {
     const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
     try {
       const tablesRes = await db
@@ -11,7 +11,15 @@ describe('D1 SQLite migrations and catalog seeds', () => {
         .all();
       assert.deepEqual(
         tablesRes.results.map((r) => r.name),
-        ['analistas', 'correlativo_secuencia', 'equipo_hub_olt', 'registros', 'tipos_de_fallas']
+        [
+          'analistas',
+          'correlativo_secuencia',
+          'equipo_hub_olt',
+          'push_noc_state',
+          'push_subscriptions',
+          'registros',
+          'tipos_de_fallas',
+        ]
       );
 
       const analistas = await db.prepare('SELECT COUNT(*) AS total FROM analistas').first();

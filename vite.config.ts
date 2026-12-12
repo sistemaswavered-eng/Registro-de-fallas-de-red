@@ -34,6 +34,22 @@ function nocStaticCompatibilityPlugin() {
           source: fs.readFileSync(soundPath),
         });
       }
+      const swPath = path.resolve(process.cwd(), 'sw.js');
+      if (fs.existsSync(swPath)) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'sw.js',
+          source: fs.readFileSync(swPath, 'utf8'),
+        });
+      }
+      const manifestPath = path.resolve(process.cwd(), 'manifest.webmanifest');
+      if (fs.existsSync(manifestPath)) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'manifest.webmanifest',
+          source: fs.readFileSync(manifestPath, 'utf8'),
+        });
+      }
     },
   };
 }

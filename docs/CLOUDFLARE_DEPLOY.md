@@ -108,6 +108,33 @@ npx wrangler secret put SAE_PASSWORD --name registro-noc
 
 3. **En XAMPP / PHP (`api/`)**: define `sae_user` y `sae_password` dentro de `api/config.local.php` (o mediante variables de entorno `SAE_USER` / `SAE_PASSWORD`).
 
+### Notificaciones Push (Web Push / VAPID)
+
+Las notificaciones en tiempo real de nuevas incidencias NOC y órdenes técnicas de SaePlus pueden enviarse también como **notificaciones Push** (incluso con la pestaña cerrada en navegadores compatibles) mediante Service Worker (`sw.js`) + VAPID + cifrado RFC 8291:
+
+1. **Aplica la migración `0003_push_subscriptions.sql`** en D1 (local y remoto):
+
+```powershell
+.\node_modules\.bin\cf.cmd d1 migrations apply <DATABASE_UUID> --dir ./migrations
+```
+
+2. **Genera el par de claves VAPID**:
+
+```powershell
+node scripts/generate-vapid-keys.mjs
+```
+
+3. **Configura las claves**:
+   - **En desarrollo local (`cf dev`)**: copia `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` y `VAPID_SUBJECT` en `.dev.vars`.
+   - **En producción (Cloudflare Workers)**:
+     ```powershell
+     npx wrangler secret put VAPID_PUBLIC_KEY --name registro-noc
+     npx wrangler secret put VAPID_PRIVATE_KEY --name registro-noc
+     ```
+
+> [!NOTE]
+> Si no se configuran claves VAPID (por ejemplo en XAMPP local), la aplicación activa automáticamente las **notificaciones de escritorio del navegador** (`Notification API`) mientras la pestaña esté abierta.
+
 ---
 
 ## 6. Compilar y publicar en Cloudflare

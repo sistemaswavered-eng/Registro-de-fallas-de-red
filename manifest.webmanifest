@@ -1,0 +1,11 @@
+{
+  "name": "NOC Wave · Registro de Fallas",
+  "short_name": "Registro-NOC",
+  "description": "Centro de reportes y monitoreo NOC en tiempo real",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#112236",
+  "theme_color": "#112236",
+  "lang": "es"
+}

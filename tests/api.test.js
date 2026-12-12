@@ -10,8 +10,11 @@ import {
   fetchCierres,
   fetchHealth,
   fetchNocOrdenes,
+  fetchPushPublicKey,
   fetchRegistros,
   saveCierreJornada,
+  subscribePush,
+  unsubscribePush,
   updateCatalogItem,
 } from '../js/services/api.js';
 
@@ -579,5 +582,58 @@ describe('fetchNocOrdenes', () => {
         }
       );
     }
+  });
+});
+
+describe('Push API client endpoints', () => {
+  it('fetches public key, degrades gracefully on 404, and posts subscribe/unsubscribe', async () => {
+    const configured = await fetchPushPublicKey('api', async (url) => {
+      assert.match(url, /^api\/push\/public-key\?t=\d+$/);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, configured: true, publicKey: 'BPubKey123' }),
+      };
+    });
+    assert.deepEqual(configured, { configured: true, publicKey: 'BPubKey123' });
+
+    const missing = await fetchPushPublicKey('api', async () => ({
+      ok: false,
+      status: 404,
+      json: async () => ({ ok: false, error: 'Not found' }),
+    }));
+    assert.deepEqual(missing, { configured: false, publicKey: '' });
+
+    const subCalls = [];
+    const subRes = await subscribePush(
+      'api',
+      { endpoint: 'https://push.example/1', keys: { p256dh: 'p', auth: 'a' } },
+      async (url, opts) => {
+        subCalls.push({ url, opts });
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({ ok: true, subscribed: true, endpoint: 'https://push.example/1' }),
+        };
+      }
+    );
+    assert.equal(subCalls[0].url, 'api/push/subscribe');
+    assert.equal(subCalls[0].opts.method, 'POST');
+    assert.equal(subRes.subscribed, true);
+
+    const unsubRes = await unsubscribePush(
+      'api',
+      'https://push.example/1',
+      async (url, opts) => {
+        assert.equal(url, 'api/push/unsubscribe');
+        assert.deepEqual(JSON.parse(opts.body), { endpoint: 'https://push.example/1' });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, unsubscribed: true, deleted: true }),
+        };
+      }
+    );
+    assert.equal(unsubRes.deleted, true);
   });
 });

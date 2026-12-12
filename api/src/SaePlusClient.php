@@ -301,7 +301,12 @@ final class SaePlusClient
                 'datos' => $dtPayload === false ? '{}' : $dtPayload,
             ]));
 
-            if (!isset($dtRes['data']) || !is_array($dtRes['data'])) {
+            $hasDatatableError =
+                (($dtRes['success'] ?? true) === false) ||
+                (($dtRes['retorno'] ?? null) === false) ||
+                (isset($dtRes['error']) && is_string($dtRes['error']) && trim($dtRes['error']) !== '');
+
+            if ($hasDatatableError || !isset($dtRes['data']) || !is_array($dtRes['data'])) {
                 throw new HttpException(502, 'SaePlus devolvió un listado inválido de órdenes', 'SAE_CONTRACT_ERROR');
             }
 

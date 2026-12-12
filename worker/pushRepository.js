@@ -1,0 +1,370 @@
+import { HttpError } from './errors.js';
+import { nowCaracasSql } from './mappers.js';
+import {
+  filterNocScopedOrders,
+  sortNocOrdersNewestFirst,
+} from '../js/domain/nocOrders.js';
+import {
+  base64UrlDecode,
+  getVapidConfig,
+  sendWebPushMessage,
+} from './webPush.js';
+
+const MAX_SEEN_NOC_IDS = 500;
+
+export async function ensurePushTables(db) {
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS push_subscriptions (' +
+        'id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+        'endpoint TEXT NOT NULL UNIQUE, ' +
+        'p256dh TEXT NOT NULL, ' +
+        'auth TEXT NOT NULL, ' +
+        'user_agent TEXT DEFAULT NULL, ' +
+        'created_at TEXT NOT NULL, ' +
+        'updated_at TEXT NOT NULL' +
+        ')'
+    )
+    .run();
+
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS push_noc_state (' +
+        'id INTEGER PRIMARY KEY CHECK (id = 1), ' +
+        "seen_ids_json TEXT NOT NULL DEFAULT '[]', " +
+        'updated_at TEXT NOT NULL' +
+        ')'
+    )
+    .run();
+}
+
+export function validatePushSubscriptionInput(body) {
+  const endpoint = typeof body?.endpoint === 'string' ? body.endpoint.trim() : '';
+  if (!endpoint || endpoint.length > 2048) {
+    throw new HttpError(400, 'Endpoint de suscripción inválido', 'INVALID_PUSH_SUBSCRIPTION');
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(endpoint);
+  } catch {
+    throw new HttpError(400, 'URL de suscripción inválida', 'INVALID_PUSH_SUBSCRIPTION');
+  }
+
+  if (parsedUrl.protocol !== 'https:') {
+    throw new HttpError(
+      400,
+      'El endpoint de suscripción debe usar HTTPS',
+      'INVALID_PUSH_SUBSCRIPTION'
+    );
+  }
+
+  const p256dh = typeof body?.keys?.p256dh === 'string' ? body.keys.p256dh.trim() : '';
+  const auth = typeof body?.keys?.auth === 'string' ? body.keys.auth.trim() : '';
+  if (!p256dh || !auth) {
+    throw new HttpError(
+      400,
+      'Faltan las claves de cifrado de la suscripción',
+      'INVALID_PUSH_SUBSCRIPTION'
+    );
+  }
+
+  try {
+    const p256dhBytes = base64UrlDecode(p256dh);
+    const authBytes = base64UrlDecode(auth);
+    if (p256dhBytes.length !== 65 || p256dhBytes[0] !== 0x04 || authBytes.length !== 16) {
+      throw new Error('Invalid key sizes');
+    }
+  } catch {
+    throw new HttpError(
+      400,
+      'Las claves p256dh o auth de la suscripción son inválidas',
+      'INVALID_PUSH_SUBSCRIPTION'
+    );
+  }
+
+  return { endpoint, p256dh, auth };
+}
+
+export async function upsertPushSubscription(db, body, userAgent = '') {
+  await ensurePushTables(db);
+  const { endpoint, p256dh, auth } = validatePushSubscriptionInput(body);
+  const cleanUa = String(userAgent ?? '').trim().slice(0, 500) || null;
+  const now = nowCaracasSql();
+
+  await db
+    .prepare(
+      'INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, created_at, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?) ' +
+        'ON CONFLICT(endpoint) DO UPDATE SET ' +
+        'p256dh = excluded.p256dh, ' +
+        'auth = excluded.auth, ' +
+        'user_agent = excluded.user_agent, ' +
+        'updated_at = excluded.updated_at'
+    )
+    .bind(endpoint, p256dh, auth, cleanUa, now, now)
+    .run();
+
+  return { subscribed: true, endpoint };
+}
+
+export async function deletePushSubscription(db, endpoint) {
+  await ensurePushTables(db);
+  const cleanEndpoint = typeof endpoint === 'string' ? endpoint.trim() : '';
+  if (!cleanEndpoint) {
+    throw new HttpError(400, 'El endpoint de suscripción es obligatorio', 'INVALID_PUSH_SUBSCRIPTION');
+  }
+
+  const res = await db
+    .prepare('DELETE FROM push_subscriptions WHERE endpoint = ?')
+    .bind(cleanEndpoint)
+    .run();
+
+  return {
+    unsubscribed: true,
+    deleted: Number(res?.meta?.changes ?? 0) > 0,
+  };
+}
+
+export async function listPushSubscriptions(db) {
+  await ensurePushTables(db);
+  const res = await db
+    .prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions ORDER BY id ASC')
+    .all();
+
+  const rows = Array.isArray(res?.results) ? res.results : [];
+  return rows.map((row) => ({
+    endpoint: String(row.endpoint),
+    keys: {
+      p256dh: String(row.p256dh),
+      auth: String(row.auth),
+    },
+  }));
+}
+
+export function buildRegistroPushPayload(record = {}) {
+  const estado = String(record.estado || '').toUpperCase();
+  let title = 'Nuevo evento NOC';
+  if (estado === 'ACTUALIZACION') title = 'Evento NOC actualizado';
+  else if (estado === 'FINALIZACION') title = 'Evento NOC finalizado';
+
+  const idLabel = String(record.id || '').trim();
+  const falla = String(record.tipoFalla || 'Incidencia de red').trim();
+  const olt = String(record.olt || '').trim();
+  const detail = olt ? `${falla} en ${olt}` : falla;
+  const body = idLabel ? `${idLabel} · ${detail}` : detail;
+  const corr = String(record.corr || '').trim();
+  const tagKey = record.dbId || idLabel || corr || Date.now();
+
+  return {
+    title,
+    body,
+    tag: `noc-registro-${tagKey}`,
+    data: {
+      type: 'registro',
+      id: idLabel,
+      corr,
+      dbId: record.dbId ?? null,
+      url: corr ? `/#open=ticket&corr=${encodeURIComponent(corr)}` : '/',
+    },
+  };
+}
+
+function getOrderKey(order) {
+  return String(order?.idOrden || order?.nroOrden || '').trim();
+}
+
+export function buildNocOrdersPushPayload(newOrders = []) {
+  const list = Array.isArray(newOrders) ? newOrders : [];
+  const latest = list[0] || {};
+  const orderId = getOrderKey(latest);
+  const nroOrden = String(latest.nroOrden || latest.idOrden || '').trim();
+  const title =
+    list.length <= 1
+      ? `Nueva orden SAE: ${nroOrden || 'NOC'}`
+      : `${list.length} nuevas órdenes SAE`;
+
+  let body;
+  if (list.length <= 1) {
+    const parts = [
+      latest.cliente || latest.nroContrato || '',
+      latest.grupoTrabajo || '',
+      latest.tipoOrden || '',
+    ]
+      .map((s) => String(s).trim())
+      .filter(Boolean);
+    body = parts.join(' · ') || 'Nueva orden técnica asignada al NOC';
+  } else {
+    body = `Última: ${nroOrden || 'Orden NOC'} · ${latest.cliente || latest.grupoTrabajo || 'NOC'}`;
+  }
+
+  return {
+    title,
+    body,
+    tag: `noc-order-${orderId || Date.now()}`,
+    data: {
+      type: 'noc-order',
+      orderId,
+      url: orderId ? `/#open=noc&order=${encodeURIComponent(orderId)}` : '/#open=noc',
+    },
+  };
+}
+
+export async function broadcastWebPush(
+  db,
+  env,
+  payload,
+  { excludeEndpoint = '', fetchImpl = globalThis.fetch } = {}
+) {
+  const customSender = typeof env?.PUSH_SENDER === 'function' ? env.PUSH_SENDER : null;
+  const vapidConfig = getVapidConfig(env);
+
+  if (!customSender && !vapidConfig.configured) {
+    return { sent: 0, failed: 0, pruned: 0, skipped: true };
+  }
+
+  const allSubs = await listPushSubscriptions(db);
+  const excludeClean = String(excludeEndpoint || '').trim();
+  const targets = excludeClean
+    ? allSubs.filter((sub) => sub.endpoint !== excludeClean)
+    : allSubs;
+
+  if (targets.length === 0) {
+    return { sent: 0, failed: 0, pruned: 0, skipped: false };
+  }
+
+  const results = await Promise.allSettled(
+    targets.map((sub) =>
+      customSender
+        ? customSender(sub, payload, vapidConfig)
+        : sendWebPushMessage(sub, payload, vapidConfig, { fetchImpl })
+    )
+  );
+
+  let sent = 0;
+  let failed = 0;
+  const expiredEndpoints = [];
+
+  results.forEach((res, idx) => {
+    const endpoint = targets[idx].endpoint;
+    if (res.status === 'fulfilled') {
+      if (res.value?.ok) {
+        sent += 1;
+      } else {
+        failed += 1;
+        if (res.value?.expired) {
+          expiredEndpoints.push(endpoint);
+        }
+      }
+    } else {
+      failed += 1;
+    }
+  });
+
+  for (const endpoint of expiredEndpoints) {
+    await db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(endpoint).run();
+  }
+
+  console.log(
+    JSON.stringify({
+      level: 'info',
+      scope: 'push',
+      action: 'broadcast',
+      sent,
+      failed,
+      pruned: expiredEndpoints.length,
+    })
+  );
+
+  return {
+    sent,
+    failed,
+    pruned: expiredEndpoints.length,
+    skipped: false,
+  };
+}
+
+export async function processNewNocOrdersForPush(
+  db,
+  env,
+  rawOrders,
+  { fetchImpl = globalThis.fetch } = {}
+) {
+  await ensurePushTables(db);
+
+  const scopedOrders = sortNocOrdersNewestFirst(filterNocScopedOrders(rawOrders));
+  const currentKeys = scopedOrders.map(getOrderKey).filter(Boolean);
+  const now = nowCaracasSql();
+
+  const row = await db
+    .prepare('SELECT seen_ids_json FROM push_noc_state WHERE id = 1 LIMIT 1')
+    .first();
+
+  if (!row) {
+    const initialIds = Array.from(new Set(currentKeys)).slice(0, MAX_SEEN_NOC_IDS);
+    await db
+      .prepare(
+        'INSERT INTO push_noc_state (id, seen_ids_json, updated_at) VALUES (1, ?, ?) ' +
+          'ON CONFLICT(id) DO UPDATE SET seen_ids_json = excluded.seen_ids_json, updated_at = excluded.updated_at'
+      )
+      .bind(JSON.stringify(initialIds), now)
+      .run();
+
+    return {
+      baselineInitialized: true,
+      newCount: 0,
+      sent: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  let prevIds = [];
+  try {
+    const parsed = JSON.parse(String(row.seen_ids_json || '[]'));
+    if (Array.isArray(parsed)) {
+      prevIds = parsed.map((id) => String(id).trim()).filter(Boolean);
+    }
+  } catch {
+    prevIds = [];
+  }
+
+  const seenSet = new Set(prevIds);
+  const newOrders = [];
+  for (const order of scopedOrders) {
+    const key = getOrderKey(order);
+    if (key && !seenSet.has(key)) {
+      seenSet.add(key);
+      newOrders.push(order);
+    }
+  }
+
+  const mergedIds = Array.from(new Set([...currentKeys, ...prevIds])).slice(0, MAX_SEEN_NOC_IDS);
+  await db
+    .prepare('UPDATE push_noc_state SET seen_ids_json = ?, updated_at = ? WHERE id = 1')
+    .bind(JSON.stringify(mergedIds), now)
+    .run();
+
+  if (newOrders.length === 0) {
+    return {
+      baselineInitialized: false,
+      newCount: 0,
+      sent: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  const broadcastResult = await broadcastWebPush(
+    db,
+    env,
+    buildNocOrdersPushPayload(newOrders),
+    { fetchImpl }
+  );
+
+  return {
+    baselineInitialized: false,
+    newCount: newOrders.length,
+    ...broadcastResult,
+  };
+}

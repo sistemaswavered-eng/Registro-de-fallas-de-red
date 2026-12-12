@@ -355,23 +355,37 @@ describe('worker/router and worker/index integration', () => {
     await Promise.all(waited);
     assert.equal(keepAliveCalls, 1);
 
-    // Error during keepAlive must not cause unhandled rejection
-    const waitedErr = [];
-    await worker.scheduled(
-      { cron: '*/5 * * * *' },
-      {
-        SAE_CLIENT: {
-          async keepAlive() {
-            throw new HttpError(502, 'Upstream down', 'SAE_UPSTREAM_ERROR');
+    // Error during keepAlive must not cause unhandled rejection or block pushSync
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    try {
+      let fetchOrdersCalls = 0;
+      const waitedErr = [];
+      await worker.scheduled(
+        { cron: '*/2 * * * *' },
+        {
+          DB: db,
+          PUSH_SENDER: async () => ({ ok: true, status: 201, expired: false }),
+          SAE_CLIENT: {
+            async keepAlive() {
+              throw new HttpError(502, 'Upstream down', 'SAE_UPSTREAM_ERROR');
+            },
+            async fetchAsignarImprimirOrdenes({ forceRefresh }) {
+              fetchOrdersCalls += 1;
+              assert.equal(forceRefresh, true);
+              return { orders: [] };
+            },
           },
         },
-      },
-      {
-        waitUntil(p) {
-          waitedErr.push(p);
-        },
-      }
-    );
-    await Promise.all(waitedErr);
+        {
+          waitUntil(p) {
+            waitedErr.push(p);
+          },
+        }
+      );
+      await Promise.all(waitedErr);
+      assert.equal(fetchOrdersCalls, 1);
+    } finally {
+      close();
+    }
   });
 });

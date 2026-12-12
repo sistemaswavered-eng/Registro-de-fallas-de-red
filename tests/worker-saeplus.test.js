@@ -661,4 +661,120 @@ describe('worker/saePlusClient protocol, caching, and error guards', () => {
     assert.deepEqual(ping3, { ok: true, serverTime: '12:34:56' });
     assert.equal(mock.calls.filter((c) => c.path === '/').length, 2);
   });
+
+  it('recovers when datatable returns HTTP 200 success:false/error on dead session and refuses to cache 0 orders on persistent failure', async () => {
+    let dtAttempt = 0;
+    const mock = createSaeMock({
+      onDatatable: ({ invalidateSession }) => {
+        dtAttempt += 1;
+        if (dtAttempt === 1) {
+          invalidateSession();
+          return jsonResponse({
+            draw: 1,
+            recordsTotal: 0,
+            recordsFiltered: null,
+            data: [],
+            success: false,
+            error: '<br/>ERROR DE BASE DE DATOS:<br/>SAEPLUS Fallo al ejecutar',
+          });
+        }
+        return null;
+      },
+    });
+
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: mock.fetchImpl,
+    });
+
+    const recovered = await client.fetchAsignarImprimirOrdenes();
+    assert.equal(recovered.orders.length, 1);
+    assert.equal(recovered.orders[0].nroOrden, 'WM1001');
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, 2);
+
+    // Persistent success:false/error after retry must throw 502 and never cache an empty snapshot
+    const alwaysBrokenMock = createSaeMock({
+      onDatatable: () =>
+        jsonResponse({
+          draw: 1,
+          recordsTotal: 0,
+          recordsFiltered: null,
+          data: [],
+          success: false,
+          error: 'ERROR DE BASE DE DATOS',
+        }),
+    });
+    const brokenClient = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: alwaysBrokenMock.fetchImpl,
+    });
+
+    await assert.rejects(
+      () => brokenClient.fetchAsignarImprimirOrdenes(),
+      (err) => {
+        assert.ok(err instanceof HttpError);
+        assert.equal(err.status, 502);
+        assert.equal(err.code, 'SAE_AUTH_ERROR');
+        return true;
+      }
+    );
+  });
+
+  it('recovers when cargar_campos_listado returns HTTP 403 and falls back in keepAlive when session_activa is 403', async () => {
+    let camposAttempt = 0;
+    const mock = createSaeMock({
+      onCampos: () => {
+        camposAttempt += 1;
+        if (camposAttempt === 1) {
+          return jsonResponse(
+            { code: 403, message: 'No tiene permisos para acceder al módulo' },
+            { status: 403 }
+          );
+        }
+        return null;
+      },
+    });
+
+    const baseFetch = mock.fetchImpl;
+    const wrappedFetch = async (url, opts) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/controlador.php') {
+        const bodyStr = typeof opts.body === 'string' ? opts.body : String(opts.body || '');
+        const form = new URLSearchParams(bodyStr);
+        const params = JSON.parse(form.get('parametros') || '[]');
+        if (params[0]?.clase === 'Seguridad' && params[0]?.accion === 'session_activa') {
+          return jsonResponse(
+            { code: 403, message: 'No tiene permisos para acceder al módulo' },
+            { status: 403 }
+          );
+        }
+      }
+      return baseFetch(url, opts);
+    };
+
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: wrappedFetch,
+    });
+
+    const res = await client.fetchAsignarImprimirOrdenes();
+    assert.equal(res.orders.length, 1);
+    assert.equal(camposAttempt, 2);
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, 2);
+
+    // keepAlive must not fail when session_activa returns 403; it falls back to cargar_campos_listado
+    const ka = await client.keepAlive();
+    assert.equal(ka.ok, true);
+    assert.equal(ka.fallback, 'cargar_campos_listado');
+    assert.equal(camposAttempt, 3);
+  });
 });

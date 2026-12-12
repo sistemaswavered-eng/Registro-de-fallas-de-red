@@ -2,6 +2,10 @@ import { POLL_INTERVAL_MS } from './config.js';
 import { formatTicketText } from './domain/formatters.js';
 import { fetchCatalogs, fetchRegistros } from './services/api.js';
 import {
+  acquireBackgroundKeepAliveLock,
+  createBackgroundInterval,
+} from './services/backgroundKeepAlive.js';
+import {
   applyIncrementalRows,
   applySyncedRows,
   setCatalogs,
@@ -21,11 +25,18 @@ import {
   showNewEventsBanner,
 } from './ui/liveView.js';
 import { initMultiselect, populateOlts } from './ui/multiselect.js';
-import { initNocView, startNocPolling } from './ui/nocView.js';
+import {
+  initNocView,
+  loadNocOrders,
+  openNocOrderDetail,
+  startNocPolling,
+} from './ui/nocView.js';
+import { initPushNotifications, notifyEventsPush } from './ui/pushNotifications.js';
 import {
   fillDefaultDateTime,
   handleEstadoChange,
   initRegisterView,
+  openRegisterModal,
   populateCatalogSelects,
 } from './ui/registerView.js';
 import { initSheetModal, openSheet } from './ui/sheetModal.js';
@@ -41,7 +52,6 @@ import {
 const PAGE_TITLES = {
   live: 'Centro de reportes',
   noc: 'NOC · Órdenes técnicas',
-  new: 'Gestión de reportes',
   ticket: 'Tickets',
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
@@ -109,7 +119,9 @@ function navigateTo(pageName) {
 
 let isSyncing = false;
 let pendingFullSync = false;
-let pollTimerId = null;
+let pollHandle = null;
+let keepAliveLock = null;
+let lifecycleListenersBound = false;
 
 function hasCatalogData(catalogs) {
   return Boolean(
@@ -194,6 +206,7 @@ export async function sync(full = false, { manual = full } = {}) {
       const latest = nuevas[nuevas.length - 1];
       showNewEventsBanner(nuevas);
       void playNotificationSound();
+      void notifyEventsPush(nuevas);
       showToast(`${latest.id} · ticket generado`, 'bell');
     }
 
@@ -221,7 +234,10 @@ function initNavigation() {
     });
   });
 
-  $('btnTopNew')?.addEventListener('click', () => navigateTo('new'));
+  $('btnTopNew')?.addEventListener('click', () => {
+    closeMobileMenu();
+    openRegisterModal();
+  });
   $('btnQuickExport')?.addEventListener('click', () => navigateTo('export'));
 
   $('btnMenuToggle')?.addEventListener('click', () => {
@@ -242,6 +258,36 @@ function initNavigation() {
       closeMobileMenu();
     }
   });
+}
+
+function handlePushDeepLinkData(data) {
+  if (!data || typeof data !== 'object') return;
+  if (data.type === 'registro') {
+    if (!data.corr || !openTicketFor(data.corr)) {
+      navigateTo('live');
+    }
+    return;
+  }
+  if (data.type === 'noc-order') {
+    navigateTo('noc');
+    if (data.orderId) {
+      openNocOrderDetail(data.orderId);
+    }
+  }
+}
+
+function parseInitialPushHash() {
+  const hash = typeof globalThis.location?.hash === 'string' ? globalThis.location.hash : '';
+  if (!hash.startsWith('#open=')) return null;
+  const params = new URLSearchParams(hash.slice(1));
+  const target = params.get('open');
+  if (target === 'ticket') {
+    return { type: 'registro', corr: params.get('corr') || '' };
+  }
+  if (target === 'noc') {
+    return { type: 'noc-order', orderId: params.get('order') || '' };
+  }
+  return null;
 }
 
 export function bootstrap() {
@@ -275,6 +321,16 @@ export function bootstrap() {
   initNocView({
     onNavigateToNoc: () => navigateTo('noc'),
   });
+  initPushNotifications({
+    onNotificationClick: handlePushDeepLinkData,
+    onPushReceived: (data) => {
+      if (data?.type === 'noc-order') {
+        void loadNocOrders({ manual: false, forceRefresh: false });
+      } else {
+        void sync(false);
+      }
+    },
+  });
   initCierreView();
   initExportView();
   initGestionView({
@@ -305,11 +361,34 @@ export function bootstrap() {
   handleEstadoChange();
 
   loadCatalogsFromApi();
-  sync(true);
-  if (pollTimerId !== null) {
-    clearInterval(pollTimerId);
+  void sync(true).then(() => {
+    const initialDeepLink = parseInitialPushHash();
+    if (initialDeepLink) {
+      handlePushDeepLinkData(initialDeepLink);
+    }
+  });
+  if (pollHandle !== null) {
+    pollHandle.stop();
   }
-  pollTimerId = setInterval(() => sync(false), POLL_INTERVAL_MS);
+  pollHandle = createBackgroundInterval(() => sync(false), POLL_INTERVAL_MS);
+
+  keepAliveLock?.release();
+  keepAliveLock = acquireBackgroundKeepAliveLock();
+
+  if (!lifecycleListenersBound && typeof document !== 'undefined') {
+    lifecycleListenersBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'hidden') {
+        void sync(false);
+      }
+    });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', () => {
+        void sync(false);
+      });
+    }
+  }
+
   startNocPolling();
 }
 

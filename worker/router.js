@@ -28,7 +28,15 @@ import {
   listRegistros,
 } from './registroRepository.js';
 import { createCierre, exportCierresJson, listCierres } from './cierreRepository.js';
+import {
+  broadcastWebPush,
+  buildRegistroPushPayload,
+  deletePushSubscription,
+  processNewNocOrdersForPush,
+  upsertPushSubscription,
+} from './pushRepository.js';
 import { getSaePlusClient } from './saePlusClient.js';
+import { getVapidConfig } from './webPush.js';
 
 const STATIC_ROUTES = {
   '/health': ['GET'],
@@ -42,6 +50,9 @@ const STATIC_ROUTES = {
   '/cierres': ['GET', 'POST'],
   '/cierres/export': ['GET'],
   '/noc/ordenes': ['GET'],
+  '/push/public-key': ['GET'],
+  '/push/subscribe': ['POST'],
+  '/push/unsubscribe': ['POST'],
 };
 
 const D1_CAPABILITIES = {
@@ -91,7 +102,29 @@ function parseOptionalPositiveLimit(rawLimit, defaultValue) {
   return Number.parseInt(limitStr, 10);
 }
 
-async function dispatchApi(request, env, routePath, query) {
+function isPushEnabled(env) {
+  return typeof env?.PUSH_SENDER === 'function' || getVapidConfig(env).configured;
+}
+
+async function runBackgroundTask(ctx, taskPromise) {
+  const safeTask = Promise.resolve(taskPromise).catch((err) => {
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        scope: 'push',
+        action: 'backgroundTask',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+  });
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(safeTask);
+  } else {
+    await safeTask;
+  }
+}
+
+async function dispatchApi(request, env, routePath, query, ctx = null) {
   const method = String(request.method ?? 'GET').toUpperCase().trim();
 
   let corrParam = null;
@@ -126,6 +159,18 @@ async function dispatchApi(request, env, routePath, query) {
     return errorPayload(405, 'Método no permitido', 'METHOD_NOT_ALLOWED');
   }
 
+  if (routePath === '/push/public-key') {
+    const vapid = getVapidConfig(env);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        configured: vapid.configured,
+        publicKey: vapid.publicKey,
+      },
+    };
+  }
+
   if (routePath === '/noc/ordenes') {
     const refreshStr = readScalarString(query.refresh ?? null, 'refresh').toLowerCase();
     const forceRefresh = refreshStr === '1' || refreshStr === 'true';
@@ -133,6 +178,9 @@ async function dispatchApi(request, env, routePath, query) {
       ? env.SAE_CLIENT
       : getSaePlusClient(env);
     const result = await saeClient.fetchAsignarImprimirOrdenes({ forceRefresh });
+    if (!result.fromCache && env?.DB && isPushEnabled(env)) {
+      await runBackgroundTask(ctx, processNewNocOrdersForPush(env.DB, env, result.orders));
+    }
     return {
       status: 200,
       body: {
@@ -282,6 +330,13 @@ async function dispatchApi(request, env, routePath, query) {
 
     const body = await readBody();
     const created = await createRegistro(db, body);
+    if (!created.deduplicated && isPushEnabled(env)) {
+      const excludeEndpoint = typeof body?.pushEndpoint === 'string' ? body.pushEndpoint : '';
+      await runBackgroundTask(
+        ctx,
+        broadcastWebPush(db, env, buildRegistroPushPayload(created.data), { excludeEndpoint })
+      );
+    }
     return {
       status: created.deduplicated ? 200 : 201,
       body: {
@@ -343,10 +398,28 @@ async function dispatchApi(request, env, routePath, query) {
     };
   }
 
+  if (routePath === '/push/subscribe') {
+    const body = await readBody();
+    const result = await upsertPushSubscription(db, body, request.headers.get('User-Agent') || '');
+    return {
+      status: 201,
+      body: { ok: true, ...result },
+    };
+  }
+
+  if (routePath === '/push/unsubscribe') {
+    const body = await readBody();
+    const result = await deletePushSubscription(db, body?.endpoint);
+    return {
+      status: 200,
+      body: { ok: true, ...result },
+    };
+  }
+
   return errorPayload(404, 'Ruta no encontrada', 'NOT_FOUND');
 }
 
-export async function handleApiRequest(request, env) {
+export async function handleApiRequest(request, env, ctx = null) {
   const startedAt = Date.now();
   const url = new URL(request.url);
   const routePath = normalizeApiPath(url.pathname);
@@ -359,7 +432,7 @@ export async function handleApiRequest(request, env) {
   }
 
   try {
-    const res = await dispatchApi(request, env, routePath, query);
+    const res = await dispatchApi(request, env, routePath, query, ctx);
     console.log(
       JSON.stringify({
         level: 'info',

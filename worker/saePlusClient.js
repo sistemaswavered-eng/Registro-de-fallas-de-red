@@ -3,7 +3,7 @@ import { HttpError } from './errors.js';
 
 const DEFAULT_BASE_URL = 'https://fibextelecom.saeplus.com';
 const DEFAULT_EMPRESA = 'wave';
-const DEFAULT_SESSION_TTL_MS = 3300_000;
+const DEFAULT_SESSION_TTL_MS = 1200_000;
 const DEFAULT_CAMPOS_TTL_MS = 600_000;
 const DEFAULT_CACHE_TTL_MS = 45_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -247,7 +247,25 @@ export function createSaePlusClient(options = {}) {
     return parsed;
   }
 
-  async function callControlador(clase, accion, datos) {
+  function isSessionRejected(status, body) {
+    return (
+      body?.retorno === false ||
+      status === 401 ||
+      status === 403 ||
+      Number(body?.code) === 401 ||
+      Number(body?.code) === 403
+    );
+  }
+
+  function isDatatableError(status, body) {
+    return (
+      isSessionRejected(status, body) ||
+      body?.success === false ||
+      (typeof body?.error === 'string' && body.error.trim() !== '')
+    );
+  }
+
+  async function callControladorWithStatus(clase, accion, datos) {
     const key = `${clase}.${accion}`;
     if (!ALLOWED_CONTROLADOR_ACTIONS.has(key)) {
       throw new HttpError(500, 'Acción SaePlus no autorizada', 'SAE_ALLOWLIST_ERROR');
@@ -259,20 +277,27 @@ export function createSaePlusClient(options = {}) {
         parametros: JSON.stringify([{ clase, accion, datos }]),
       },
     });
+    const status = Number(res?.status ?? 200);
+    const ok = Boolean(res?.ok);
     const body = await parseJsonContract(res, key);
     logEvent('info', {
       action: key,
-      status: res?.status ?? 200,
-      ok: Boolean(body.success),
+      status,
+      ok: ok && Boolean(body.success),
       durationMs: Math.max(0, now() - startedAt),
     });
-    if (key !== 'Seguridad.iniciar_sesion' && body.success && body.retorno !== false) {
+    if (ok && key !== 'Seguridad.iniciar_sesion' && body.success && body.retorno !== false) {
       lastActivityAt = now();
     }
+    return { status, ok, body };
+  }
+
+  async function callControlador(clase, accion, datos) {
+    const { body } = await callControladorWithStatus(clase, accion, datos);
     return body;
   }
 
-  async function callDatatable(clase, accion, payload) {
+  async function callDatatableWithStatus(clase, accion, payload) {
     const key = `${clase}.${accion}`;
     if (!ALLOWED_DATATABLE_ACTIONS.has(key)) {
       throw new HttpError(500, 'Acción datatable SaePlus no autorizada', 'SAE_ALLOWLIST_ERROR');
@@ -284,18 +309,21 @@ export function createSaePlusClient(options = {}) {
         datos: JSON.stringify({ clase, accion, ...payload }),
       },
     });
+    const status = Number(res?.status ?? 200);
+    const ok = Boolean(res?.ok);
     const body = await parseJsonContract(res, key);
+    const validData = ok && !isDatatableError(status, body) && Array.isArray(body.data);
     logEvent('info', {
       action: key,
-      status: res?.status ?? 200,
-      ok: Array.isArray(body.data),
-      count: Array.isArray(body.data) ? body.data.length : 0,
+      status,
+      ok: validData,
+      count: validData ? body.data.length : 0,
       durationMs: Math.max(0, now() - startedAt),
     });
-    if (Array.isArray(body.data)) {
+    if (validData) {
       lastActivityAt = now();
     }
-    return body;
+    return { status, ok, body };
   }
 
   async function login() {
@@ -370,10 +398,14 @@ export function createSaePlusClient(options = {}) {
     const first = await operation();
     if (first.expired) {
       clearSession();
+      cachedCampos = null;
+      cachedCamposAt = 0;
       await login();
       const second = await operation();
       if (second.expired) {
         clearSession();
+        cachedCampos = null;
+        cachedCamposAt = 0;
         throw new HttpError(502, 'La sesión de SaePlus expiró', 'SAE_AUTH_ERROR');
       }
       return second.value;
@@ -381,19 +413,16 @@ export function createSaePlusClient(options = {}) {
     return first.value;
   }
 
-  async function loadColumnDefs() {
-    if (cachedCampos && now() - cachedCamposAt < camposTtlMs) {
-      return cachedCampos;
-    }
-
+  async function fetchColumnDefsFromApi() {
     const cols = await withSessionRetry(async () => {
-      const body = await callControlador('ordenes_tecnicos', 'cargar_campos_listado', {
+      const { status, body } = await callControladorWithStatus('ordenes_tecnicos', 'cargar_campos_listado', {
         reporte: 'ASIGNAR_IMPRIMIR_ORDEN',
       });
-      if (body.retorno === false) {
+      if (isSessionRejected(status, body)) {
         return { expired: true, value: null };
       }
       if (!body.success || !Array.isArray(body.retorno)) {
+        clearSession();
         throw new HttpError(502, 'Error al consultar columnas de SaePlus', 'SAE_CONTRACT_ERROR');
       }
       return {
@@ -408,16 +437,24 @@ export function createSaePlusClient(options = {}) {
       };
     });
 
-    cachedCampos = cols;
-    cachedCamposAt = now();
+    if (cols.length > 0) {
+      cachedCampos = cols;
+      cachedCamposAt = now();
+    }
     return cols;
   }
 
-  async function fetchFreshOrders() {
-    const datosTablaC = await loadColumnDefs();
+  async function loadColumnDefs() {
+    if (cachedCampos && cachedCampos.length > 0 && now() - cachedCamposAt < camposTtlMs) {
+      return cachedCampos;
+    }
+    return fetchColumnDefsFromApi();
+  }
 
+  async function fetchFreshOrders() {
     const dtBody = await withSessionRetry(async () => {
-      const body = await callDatatable('ordenes_tecnicos', 'LitsdoAsiganrImprimirOrden_new', {
+      const datosTablaC = await loadColumnDefs();
+      const { status, body } = await callDatatableWithStatus('ordenes_tecnicos', 'LitsdoAsiganrImprimirOrden_new', {
         tipo_fecha: 'ORDEN',
         desde: '',
         hasta: '',
@@ -439,10 +476,11 @@ export function createSaePlusClient(options = {}) {
         columns: [],
       });
 
-      if (body.retorno === false) {
+      if (isDatatableError(status, body)) {
         return { expired: true, value: null };
       }
       if (!Array.isArray(body.data)) {
+        clearSession();
         throw new HttpError(502, 'SaePlus devolvió un listado inválido de órdenes', 'SAE_CONTRACT_ERROR');
       }
       return { expired: false, value: body };
@@ -512,13 +550,16 @@ export function createSaePlusClient(options = {}) {
       );
     }
 
-    return runSerialized(async () =>
-      withSessionRetry(async () => {
-        const body = await callControlador('Seguridad', 'session_activa', {});
-        if (body.retorno === false) {
+    return runSerialized(async () => {
+      const result = await withSessionRetry(async () => {
+        const { status, body } = await callControladorWithStatus('Seguridad', 'session_activa', {});
+        if (body?.retorno === false || status === 401 || Number(body?.code) === 401) {
           return { expired: true, value: null };
         }
-        if (!body.success) {
+        if (status === 403 || Number(body?.code) === 403) {
+          return { expired: false, value: { forbidden: true } };
+        }
+        if (!body?.success) {
           throw new HttpError(502, 'Error al mantener sesión activa en SaePlus', 'SAE_CONTRACT_ERROR');
         }
         return {
@@ -528,8 +569,18 @@ export function createSaePlusClient(options = {}) {
             serverTime: cleanStr(body.retorno),
           },
         };
-      })
-    );
+      });
+
+      if (result?.forbidden) {
+        await fetchColumnDefsFromApi();
+        return {
+          ok: true,
+          serverTime: '',
+          fallback: 'cargar_campos_listado',
+        };
+      }
+      return result;
+    });
   }
 
   return {

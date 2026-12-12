@@ -901,6 +901,10 @@ summary {
   max-width: 620px;
 }
 
+.sbox--register {
+  max-width: 720px;
+}
+
 .sbox-header {
   display: flex;
   align-items: flex-start;
@@ -1508,6 +1512,45 @@ summary {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border-row);
   background: var(--bg-table-head);
+}
+
+.notif-push-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-row);
+  background: var(--bg-elevated);
+}
+
+.notif-push-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.notif-push-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.notif-push-status {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.btn-chip.active {
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+}
+
+.btn-chip:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .notif-panel-title {

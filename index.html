@@ -4,15 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#112236">
+  <link rel="manifest" href="manifest.webmanifest">
   <title>Registro-NOC</title>
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=51">
-  <link rel="stylesheet" href="css/layout.css?v=51">
-  <link rel="stylesheet" href="css/components.css?v=51">
+  <link rel="stylesheet" href="css/variables.css?v=54">
+  <link rel="stylesheet" href="css/layout.css?v=54">
+  <link rel="stylesheet" href="css/components.css?v=54">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -198,10 +199,6 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-radio"></use></svg>
           <span>SAE</span>
         </button>
-        <button type="button" class="nav-item" data-go="new">
-          <svg class="icon" aria-hidden="true"><use href="#icon-file-plus"></use></svg>
-          <span>Registrar evento</span>
-        </button>
         <button type="button" class="nav-item" data-go="ticket">
           <svg class="icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>
           <span>Tickets</span>
@@ -257,6 +254,13 @@
             <div class="notif-panel-head">
               <span class="notif-panel-title">Nuevas órdenes NOC</span>
               <button type="button" class="notif-clear-btn is-hidden" id="btnNocNotifClear">Marcar leídas</button>
+            </div>
+            <div class="notif-push-bar" id="pushNotifBar">
+              <div class="notif-push-info">
+                <span class="notif-push-title">Notificaciones Push</span>
+                <span class="notif-push-status" id="pushStatusText">Desactivadas</span>
+              </div>
+              <button type="button" class="btn-chip" id="btnPushToggle" aria-pressed="false">Activar</button>
             </div>
             <div class="notif-panel-list" id="nocNotifList">
               <div class="notif-empty">Sin órdenes nuevas por ahora.</div>
@@ -388,149 +392,6 @@
           </div>
 
           <div id="nocList"></div>
-        </div>
-      </section>
-
-      <section class="page" id="pNew">
-        <div class="page-header">
-          <h1 class="hero-title">Registrar evento</h1>
-        </div>
-
-        <div class="panel-card panel-card--padded">
-          <div class="form-grid">
-            <div>
-              <label for="idEvento">ID EVENTO</label>
-              <input id="idEvento" class="input-event-id" readonly autocomplete="off" placeholder="Se generará al guardar...">
-            </div>
-            <div>
-              <label for="estado">ESTADO DEL EVENTO <span class="required-mark">*</span></label>
-              <select id="estado" required>
-                <option value="">-- Seleccionar --</option>
-                <option>INICIO</option>
-                <option>ACTUALIZACION</option>
-                <option>FINALIZACION</option>
-              </select>
-            </div>
-            <div class="col-span-full">
-              <label for="nAna">ANALISTA <small>(opcional)</small></label>
-              <select id="nAna">
-                <option value="">-- Seleccionar Analista --</option>
-                <option>David Moro</option>
-                <option>Yunay Carreño</option>
-                <option>Verónica Cardona</option>
-                <option>Adaylouise Marin</option>
-                <option>Juan Valerio</option>
-                <option>Andrés Rodríguez</option>
-                <option>Oscar Ramírez</option>
-                <option>Kailyn Carrión</option>
-                <option>Leonardo Hernández</option>
-                <option>Moises Gómez</option>
-                <option>Valentina Noriega</option>
-                <option>Wuilmer Pulgar</option>
-                <option>Lucía Silva</option>
-                <option>Diego Indriago</option>
-                <option>S/A</option>
-              </select>
-            </div>
-            <div>
-              <label for="fecha">FECHA DE INICIO <span class="required-mark">*</span></label>
-              <input type="date" id="fecha" required>
-            </div>
-            <div>
-              <label for="hora">HORA DE INICIO <span class="required-mark">*</span></label>
-              <input type="time" id="hora" required>
-            </div>
-            <div id="dAcc" class="col-span-full action-time-box is-hidden">
-              <div class="form-grid form-grid--compact">
-                <div>
-                  <label for="fechaAcc">FECHA DE REGISTRO DE LA ACCIÓN</label>
-                  <input type="date" id="fechaAcc">
-                </div>
-                <div>
-                  <label for="horaAcc">HORA DE REGISTRO DE LA ACCIÓN</label>
-                  <input type="time" id="horaAcc">
-                </div>
-              </div>
-              <label for="tiempoAfectacion">TIEMPO DE AFECTACIÓN (calculado)</label>
-              <input id="tiempoAfectacion" readonly>
-            </div>
-            <div class="col-span-full">
-              <label for="cat">TIPO DE FALLA <span class="required-mark">*</span></label>
-              <select id="cat" required>
-                <option value="">-- Seleccionar --</option>
-                <option>Falla eléctrica en el HUB</option>
-                <option>Falla de energía en sectorial (RF)</option>
-                <option>Mtto. de Red óptica</option>
-                <option>Avería de Red</option>
-                <option>Problemas en NAP</option>
-                <option>Afectación OLT</option>
-                <option>LOS Parcial-OLT</option>
-                <option>LOS Total-OLT</option>
-              </select>
-            </div>
-            <div class="col-span-full">
-              <label>HUB / OLT <span class="required-mark">*</span> <small>(puedes seleccionar varios)</small></label>
-              <div class="ms" id="msOlt">
-                <div class="ms-trigger" id="msTrigger">
-                  <div class="ms-chips" id="msChips"><span class="ms-ph">-- Seleccionar OLT/HUB --</span></div>
-                  <svg class="icon icon-sm ms-arrow" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
-                </div>
-                <div class="ms-panel">
-                  <div class="ms-search-wrap">
-                    <svg class="icon icon-sm ms-search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-                    <input class="ms-search" id="msSearch" placeholder="Buscar OLT / HUB..." autocomplete="off">
-                  </div>
-                  <div id="msOpts"></div>
-                  <div class="ms-empty is-hidden" id="msEmpty">Sin resultados</div>
-                </div>
-              </div>
-            </div>
-            <div>
-              <label for="tarjeta">Tarjeta</label>
-              <input id="tarjeta" placeholder="Ej: 1">
-            </div>
-            <div>
-              <label for="pon">Pon</label>
-              <input id="pon" placeholder="Ej: 5">
-            </div>
-            <div>
-              <label for="cajaNap">Caja NAP</label>
-              <input id="cajaNap" placeholder="Ej: NAP-045">
-            </div>
-            <div>
-              <label for="coord">Coordenadas de NAP/AFT</label>
-              <input id="coord" placeholder="Ej: 10.9983, -63.8030">
-            </div>
-            <div>
-              <label for="usu">USUARIOS ASOCIADOS <small>(opcional)</small></label>
-              <input type="number" id="usu" placeholder="Ej: 32">
-            </div>
-            <div>
-              <label for="ticket">TICKET <small>(opcional)</small></label>
-              <input id="ticket" placeholder="Ej: TK-2026-0042">
-            </div>
-            <div class="col-span-full">
-              <label for="obs">OBSERVACIÓN <span class="required-mark">*</span></label>
-              <textarea id="obs" required placeholder="Detalles del evento, acciones realizadas, etc."></textarea>
-            </div>
-            <div id="dAcciones" class="col-span-full is-hidden">
-              <label for="acciones">ACCIONES IMPLEMENTADAS (Opcional)</label>
-              <textarea id="acciones" placeholder="Ej: Se reinició el equipo, se cambiaron fusibles..."></textarea>
-            </div>
-          </div>
-          <button type="button" class="btn wa big" id="btnRegistrar">
-            <svg class="icon" aria-hidden="true"><use href="#icon-check-circle"></use></svg>
-            <span>REGISTRAR EVENTO</span>
-          </button>
-          <details>
-            <summary class="summary-with-icon">
-              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-settings"></use></svg>
-              <span>Configuración de conexión API MySQL</span>
-            </summary>
-            <p class="settings-hint">URL base de la API REST (por defecto "api" en el mismo servidor XAMPP, o URL completa si el frontend está en otro dominio):</p>
-            <input id="cfgApiBase" placeholder="api">
-            <button type="button" class="btn ghost w-full mt-sm" id="btnGuardarCfg">Guardar conexión</button>
-          </details>
         </div>
       </section>
 
@@ -862,6 +723,157 @@
     </div>
   </div>
 
+  <div class="sheet" id="registerModal">
+    <div class="sbox sbox--register">
+      <div class="sbox-header">
+        <div>
+          <h3 id="rmTitle">Registrar evento</h3>
+          <div class="hint" id="rmSubtitle">Completa los datos para generar y sincronizar el reporte</div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseRegisterModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <div class="form-grid">
+        <div>
+          <label for="idEvento">ID EVENTO</label>
+          <input id="idEvento" class="input-event-id" readonly autocomplete="off" placeholder="Se generará al guardar...">
+        </div>
+        <div>
+          <label for="estado">ESTADO DEL EVENTO <span class="required-mark">*</span></label>
+          <select id="estado" required>
+            <option value="">-- Seleccionar --</option>
+            <option>INICIO</option>
+            <option>ACTUALIZACION</option>
+            <option>FINALIZACION</option>
+          </select>
+        </div>
+        <div class="col-span-full">
+          <label for="nAna">ANALISTA <small>(opcional)</small></label>
+          <select id="nAna">
+            <option value="">-- Seleccionar Analista --</option>
+            <option>David Moro</option>
+            <option>Yunay Carreño</option>
+            <option>Verónica Cardona</option>
+            <option>Adaylouise Marin</option>
+            <option>Juan Valerio</option>
+            <option>Andrés Rodríguez</option>
+            <option>Oscar Ramírez</option>
+            <option>Kailyn Carrión</option>
+            <option>Leonardo Hernández</option>
+            <option>Moises Gómez</option>
+            <option>Valentina Noriega</option>
+            <option>Wuilmer Pulgar</option>
+            <option>Lucía Silva</option>
+            <option>Diego Indriago</option>
+            <option>S/A</option>
+          </select>
+        </div>
+        <div>
+          <label for="fecha">FECHA DE INICIO <span class="required-mark">*</span></label>
+          <input type="date" id="fecha" required>
+        </div>
+        <div>
+          <label for="hora">HORA DE INICIO <span class="required-mark">*</span></label>
+          <input type="time" id="hora" required>
+        </div>
+        <div id="dAcc" class="col-span-full action-time-box is-hidden">
+          <div class="form-grid form-grid--compact">
+            <div>
+              <label for="fechaAcc">FECHA DE REGISTRO DE LA ACCIÓN</label>
+              <input type="date" id="fechaAcc">
+            </div>
+            <div>
+              <label for="horaAcc">HORA DE REGISTRO DE LA ACCIÓN</label>
+              <input type="time" id="horaAcc">
+            </div>
+          </div>
+          <label for="tiempoAfectacion">TIEMPO DE AFECTACIÓN (calculado)</label>
+          <input id="tiempoAfectacion" readonly>
+        </div>
+        <div class="col-span-full">
+          <label for="cat">TIPO DE FALLA <span class="required-mark">*</span></label>
+          <select id="cat" required>
+            <option value="">-- Seleccionar --</option>
+            <option>Falla eléctrica en el HUB</option>
+            <option>Falla de energía en sectorial (RF)</option>
+            <option>Mtto. de Red óptica</option>
+            <option>Avería de Red</option>
+            <option>Problemas en NAP</option>
+            <option>Afectación OLT</option>
+            <option>LOS Parcial-OLT</option>
+            <option>LOS Total-OLT</option>
+          </select>
+        </div>
+        <div class="col-span-full">
+          <label>HUB / OLT <span class="required-mark">*</span> <small>(puedes seleccionar varios)</small></label>
+          <div class="ms" id="msOlt">
+            <div class="ms-trigger" id="msTrigger">
+              <div class="ms-chips" id="msChips"><span class="ms-ph">-- Seleccionar OLT/HUB --</span></div>
+              <svg class="icon icon-sm ms-arrow" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+            </div>
+            <div class="ms-panel">
+              <div class="ms-search-wrap">
+                <svg class="icon icon-sm ms-search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                <input class="ms-search" id="msSearch" placeholder="Buscar OLT / HUB..." autocomplete="off">
+              </div>
+              <div id="msOpts"></div>
+              <div class="ms-empty is-hidden" id="msEmpty">Sin resultados</div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <label for="tarjeta">Tarjeta</label>
+          <input id="tarjeta" placeholder="Ej: 1">
+        </div>
+        <div>
+          <label for="pon">Pon</label>
+          <input id="pon" placeholder="Ej: 5">
+        </div>
+        <div>
+          <label for="cajaNap">Caja NAP</label>
+          <input id="cajaNap" placeholder="Ej: NAP-045">
+        </div>
+        <div>
+          <label for="coord">Coordenadas de NAP/AFT</label>
+          <input id="coord" placeholder="Ej: 10.9983, -63.8030">
+        </div>
+        <div>
+          <label for="usu">USUARIOS ASOCIADOS <small>(opcional)</small></label>
+          <input type="number" id="usu" placeholder="Ej: 32">
+        </div>
+        <div>
+          <label for="ticket">TICKET <small>(opcional)</small></label>
+          <input id="ticket" placeholder="Ej: TK-2026-0042">
+        </div>
+        <div class="col-span-full">
+          <label for="obs">OBSERVACIÓN <span class="required-mark">*</span></label>
+          <textarea id="obs" required placeholder="Detalles del evento, acciones realizadas, etc."></textarea>
+        </div>
+        <div id="dAcciones" class="col-span-full is-hidden">
+          <label for="acciones">ACCIONES IMPLEMENTADAS (Opcional)</label>
+          <textarea id="acciones" placeholder="Ej: Se reinició el equipo, se cambiaron fusibles..."></textarea>
+        </div>
+      </div>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn wa" id="btnRegistrar">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-check-circle"></use></svg>
+          <span>Registrar evento</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCancelRegisterModal">Cancelar</button>
+      </div>
+      <details>
+        <summary class="summary-with-icon">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-settings"></use></svg>
+          <span>Configuración de conexión API MySQL</span>
+        </summary>
+        <p class="settings-hint">URL base de la API REST (por defecto "api" en el mismo servidor XAMPP, o URL completa si el frontend está en otro dominio):</p>
+        <input id="cfgApiBase" placeholder="api">
+        <button type="button" class="btn ghost w-full mt-sm" id="btnGuardarCfg">Guardar conexión</button>
+      </details>
+    </div>
+  </div>
+
   <div class="sheet" id="nocDetailModal">
     <div class="sbox sbox--ticket">
       <div class="sbox-header">
@@ -944,6 +956,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=51"></script>
+  <script type="module" src="js/main.js?v=54"></script>
 </body>
 </html>

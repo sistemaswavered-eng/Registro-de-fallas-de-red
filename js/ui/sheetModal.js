@@ -17,6 +17,7 @@ import {
   store,
 } from '../state/store.js';
 import { $, showToast } from './dom.js';
+import { getActivePushEndpoint } from './pushNotifications.js';
 
 function setAnalystSelectValue(selectEl, preferredName) {
   if (!selectEl) return;
@@ -163,6 +164,7 @@ async function handleSaveSheet(onSaved, onConflict) {
     const newObsText = $('sObs').value.trim();
     const initialObs = String(base.observacionInicial || base.observacion || '').trim();
     const fechaActualizacion = `${fechaAccion} ${horaAccion}:00`;
+    const activePushEndpoint = getActivePushEndpoint();
     const payload = {
       id: formatEventId(est, targetCorr) || `EV-${letter}-${String(targetCorr).padStart(7, '0')}`,
       estado: est,
@@ -185,6 +187,7 @@ async function handleSaveSheet(onSaved, onConflict) {
       observacionActualizacion: newObsText,
       acciones: $('sAcc').value,
       clientUid: generateClientUid(),
+      ...(activePushEndpoint ? { pushEndpoint: activePushEndpoint } : {}),
     };
 
     let res;

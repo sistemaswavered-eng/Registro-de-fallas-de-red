@@ -21,6 +21,7 @@ import {
 } from '../state/store.js';
 import { $, showToast } from './dom.js';
 import { getSelectedOlts, resetMultiselect } from './multiselect.js';
+import { getActivePushEndpoint } from './pushNotifications.js';
 
 function extractUniqueCatalogLabels(items, prop) {
   if (!Array.isArray(items)) return [];
@@ -230,6 +231,43 @@ function markInvalidFields(missing) {
 
 let isSubmitting = false;
 
+export function closeRegisterModal() {
+  $('msOlt')?.classList.remove('open');
+  $('registerModal')?.classList.remove('show');
+}
+
+export function openRegisterModal() {
+  const modal = $('registerModal');
+  if (!modal) return;
+
+  const cfgInput = $('cfgApiBase');
+  if (cfgInput) {
+    cfgInput.value = store.apiBaseUrl;
+  }
+
+  const isFreshForm =
+    !String($('estado')?.value ?? '').trim() &&
+    !String($('obs')?.value ?? '').trim() &&
+    !String($('idEvento')?.value ?? '').trim();
+  if (isFreshForm) {
+    fillDefaultDateTime();
+  }
+
+  $('msOlt')?.classList.remove('open');
+  clearFieldErrors();
+  modal.classList.add('show');
+
+  const box = modal.querySelector?.('.sbox');
+  if (box) {
+    box.scrollTop = 0;
+  }
+
+  const estadoEl = $('estado');
+  if (typeof estadoEl?.focus === 'function') {
+    estadoEl.focus();
+  }
+}
+
 async function handleRegister(onEventRegistered) {
   if (isSubmitting) return;
 
@@ -336,6 +374,7 @@ async function handleRegister(onEventRegistered) {
         ? `${fechaAccion} ${horaAccion}:00`
         : '';
 
+    const activePushEndpoint = getActivePushEndpoint();
     const payload = {
       id: refCheck.mode === 'existing' ? formatEventId(est, refCheck.corr) : '',
       estado: est,
@@ -358,6 +397,7 @@ async function handleRegister(onEventRegistered) {
       ...(isExistingFollowUp ? { observacionActualizacion: newObsText } : {}),
       acciones: isFollowUp ? $('acciones').value : '',
       clientUid: generateClientUid(),
+      ...(activePushEndpoint ? { pushEndpoint: activePushEndpoint } : {}),
     };
 
     let res;
@@ -394,6 +434,7 @@ async function handleRegister(onEventRegistered) {
     fillDefaultDateTime();
     resetMultiselect();
     handleEstadoChange();
+    closeRegisterModal();
 
     showToast(`${normalized.id} registrado`, 'check-circle');
     onEventRegistered(normalized);
@@ -439,6 +480,27 @@ export function initRegisterView({ onEventRegistered, onConfigSaved }) {
   });
 
   $('btnRegistrar').addEventListener('click', () => handleRegister(onEventRegistered));
+  $('btnCloseRegisterModal')?.addEventListener('click', closeRegisterModal);
+  $('btnCancelRegisterModal')?.addEventListener('click', closeRegisterModal);
+
+  const modal = $('registerModal');
+  modal?.addEventListener('click', (event) => {
+    if (event.target === modal) {
+      closeRegisterModal();
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    const activeModal = $('registerModal');
+    if (event.key !== 'Escape' || !activeModal?.classList.contains('show')) return;
+    const ms = $('msOlt');
+    if (ms?.classList.contains('open')) {
+      ms.classList.remove('open');
+      return;
+    }
+    closeRegisterModal();
+  });
+
   $('btnGuardarCfg')?.addEventListener('click', () => {
     setApiBaseUrl($('cfgApiBase')?.value ?? '');
     if ($('cfgApiBase')) {

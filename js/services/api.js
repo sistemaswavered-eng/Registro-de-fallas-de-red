@@ -346,3 +346,62 @@ export async function fetchNocOrdenes(
     fromCache: Boolean(body?.fromCache),
   };
 }
+
+/**
+ * Fetches the server VAPID public key configuration via GET /push/public-key.
+ * Returns { configured: false, publicKey: '' } when the backend does not expose Push (e.g. PHP/XAMPP).
+ */
+export async function fetchPushPublicKey(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/push/public-key', { t: Date.now() });
+  try {
+    const { response, body } = await requestJson(
+      url,
+      { method: 'GET', allowStatuses: [404, 501] },
+      fetchImpl
+    );
+    if (!response.ok) {
+      return { configured: false, publicKey: '' };
+    }
+    const configured = Boolean(body?.configured && body?.publicKey);
+    return {
+      configured,
+      publicKey: configured ? String(body.publicKey) : '',
+    };
+  } catch {
+    return { configured: false, publicKey: '' };
+  }
+}
+
+/**
+ * Registers or updates a Web Push subscription via POST /push/subscribe.
+ */
+export async function subscribePush(apiBase, subscription, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/push/subscribe');
+  const { body } = await requestJson(
+    url,
+    { method: 'POST', body: subscription ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    subscribed: body?.subscribed !== false,
+    endpoint: String(body?.endpoint ?? subscription?.endpoint ?? ''),
+  };
+}
+
+/**
+ * Removes a Web Push subscription via POST /push/unsubscribe.
+ */
+export async function unsubscribePush(apiBase, endpoint, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/push/unsubscribe');
+  const { body } = await requestJson(
+    url,
+    { method: 'POST', body: { endpoint: String(endpoint ?? '') } },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    unsubscribed: body?.unsubscribed !== false,
+    deleted: Boolean(body?.deleted),
+  };
+}

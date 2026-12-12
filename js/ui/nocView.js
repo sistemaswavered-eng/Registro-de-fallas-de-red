@@ -9,9 +9,14 @@ import {
   sortNocOrdersNewestFirst,
 } from '../domain/nocOrders.js';
 import { fetchNocOrdenes } from '../services/api.js';
+import {
+  createBackgroundInterval,
+  syncAppBadgeAndTitle,
+} from '../services/backgroundKeepAlive.js';
 import { store } from '../state/store.js';
 import { $, copyText, showToast } from './dom.js';
 import { renderIcon } from './icons.js';
+import { notifyNocOrdersPush } from './pushNotifications.js';
 import { playNotificationSound } from './sound.js';
 
 const NOC_PAGE_STEP = 25;
@@ -23,7 +28,7 @@ let fetchedAt = '';
 let lastSyncMs = 0;
 let lastError = '';
 let isLoading = false;
-let pollTimerId = null;
+let pollHandle = null;
 let docListenersBound = false;
 
 let hasBaseline = false;
@@ -41,6 +46,7 @@ let fetchOrdersFn = fetchNocOrdenes;
 let activePollIntervalMs = NOC_POLL_INTERVAL_MS;
 let onNavigateToNocFn = null;
 let playSoundFn = playNotificationSound;
+let notifyOrdersPushFn = notifyNocOrdersPush;
 
 function getOrderKey(order) {
   return String(order?.idOrden || order?.nroOrden || '').trim();
@@ -171,6 +177,7 @@ export function renderNocNotifications() {
   const clearBtn = $('btnNocNotifClear');
   const listEl = $('nocNotifList');
   const count = unreadOrders.length;
+  syncAppBadgeAndTitle(count);
 
   if (badge) {
     badge.textContent = String(count);
@@ -422,6 +429,7 @@ function trackOrderNotifications(scopedOrders) {
     unreadOrders = [...dedupedNew, ...unreadOrders];
     const latest = newOnes[0];
     void playSoundFn();
+    void notifyOrdersPushFn(newOnes);
     showToast(
       newOnes.length === 1
         ? `Nueva orden NOC: ${latest.nroOrden || latest.idOrden}`
@@ -476,9 +484,9 @@ export async function loadNocOrders({ manual = false, forceRefresh = false } = {
 }
 
 export function stopNocPolling() {
-  if (pollTimerId !== null) {
-    clearInterval(pollTimerId);
-    pollTimerId = null;
+  if (pollHandle !== null) {
+    pollHandle.stop();
+    pollHandle = null;
   }
 }
 
@@ -490,11 +498,8 @@ export function startNocPolling() {
     renderNocOrders();
   }
 
-  if (pollTimerId === null) {
-    pollTimerId = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        return;
-      }
+  if (pollHandle === null) {
+    pollHandle = createBackgroundInterval(() => {
       if (!isLoading) {
         void loadNocOrders({ manual: false, forceRefresh: false });
       }
@@ -524,6 +529,7 @@ export function resetNocViewState() {
   activePollIntervalMs = NOC_POLL_INTERVAL_MS;
   onNavigateToNocFn = null;
   playSoundFn = playNotificationSound;
+  notifyOrdersPushFn = notifyNocOrdersPush;
   setNotifPanelOpen(false);
   renderNocNotifications();
 }
@@ -539,11 +545,14 @@ export function initNocView({
   pollIntervalMs = NOC_POLL_INTERVAL_MS,
   onNavigateToNoc = null,
   playSoundImpl = playNotificationSound,
+  notifyOrdersPushImpl = notifyNocOrdersPush,
 } = {}) {
   fetchOrdersFn = fetchOrdersImpl;
   activePollIntervalMs = Number(pollIntervalMs) > 0 ? Number(pollIntervalMs) : NOC_POLL_INTERVAL_MS;
   onNavigateToNocFn = typeof onNavigateToNoc === 'function' ? onNavigateToNoc : null;
   playSoundFn = typeof playSoundImpl === 'function' ? playSoundImpl : playNotificationSound;
+  notifyOrdersPushFn =
+    typeof notifyOrdersPushImpl === 'function' ? notifyOrdersPushImpl : notifyNocOrdersPush;
 
   renderNocNotifications();
 
@@ -675,12 +684,19 @@ export function initNocView({
     document.addEventListener('visibilitychange', () => {
       if (
         document.visibilityState !== 'hidden' &&
-        pollTimerId !== null &&
+        pollHandle !== null &&
         !isLoading &&
         Date.now() - lastSyncMs >= activePollIntervalMs
       ) {
         void loadNocOrders({ manual: false, forceRefresh: false });
       }
     });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', () => {
+        if (pollHandle !== null && !isLoading) {
+          void loadNocOrders({ manual: false, forceRefresh: false });
+        }
+      });
+    }
   }
 }
