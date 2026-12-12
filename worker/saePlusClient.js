@@ -149,6 +149,7 @@ export function createSaePlusClient(options = {}) {
 
   const jar = new Map();
   let authenticatedAt = 0;
+  let lastActivityAt = 0;
   let cachedCampos = null;
   let cachedCamposAt = 0;
   let snapshotCache = null;
@@ -159,6 +160,7 @@ export function createSaePlusClient(options = {}) {
   function clearSession() {
     jar.clear();
     authenticatedAt = 0;
+    lastActivityAt = 0;
   }
 
   function clearState() {
@@ -264,6 +266,9 @@ export function createSaePlusClient(options = {}) {
       ok: Boolean(body.success),
       durationMs: Math.max(0, now() - startedAt),
     });
+    if (key !== 'Seguridad.iniciar_sesion' && body.success && body.retorno !== false) {
+      lastActivityAt = now();
+    }
     return body;
   }
 
@@ -287,6 +292,9 @@ export function createSaePlusClient(options = {}) {
       count: Array.isArray(body.data) ? body.data.length : 0,
       durationMs: Math.max(0, now() - startedAt),
     });
+    if (Array.isArray(body.data)) {
+      lastActivityAt = now();
+    }
     return body;
   }
 
@@ -338,14 +346,16 @@ export function createSaePlusClient(options = {}) {
     }
 
     authenticatedAt = now();
+    lastActivityAt = authenticatedAt;
   }
 
   function hasActiveSession() {
+    const latestActivity = Math.max(authenticatedAt, lastActivityAt);
     return (
       authenticatedAt > 0 &&
       jar.has('PHPSESSID') &&
       jar.has('id_dispositivo') &&
-      now() - authenticatedAt < sessionTtlMs
+      now() - latestActivity < sessionTtlMs
     );
   }
 
@@ -493,8 +503,38 @@ export function createSaePlusClient(options = {}) {
     }
   }
 
+  async function keepAlive() {
+    if (!user || !password) {
+      throw new HttpError(
+        503,
+        'Credenciales de SaePlus no configuradas en el servidor',
+        'SAE_NOT_CONFIGURED'
+      );
+    }
+
+    return runSerialized(async () =>
+      withSessionRetry(async () => {
+        const body = await callControlador('Seguridad', 'session_activa', {});
+        if (body.retorno === false) {
+          return { expired: true, value: null };
+        }
+        if (!body.success) {
+          throw new HttpError(502, 'Error al mantener sesión activa en SaePlus', 'SAE_CONTRACT_ERROR');
+        }
+        return {
+          expired: false,
+          value: {
+            ok: true,
+            serverTime: cleanStr(body.retorno),
+          },
+        };
+      })
+    );
+  }
+
   return {
     fetchAsignarImprimirOrdenes,
+    keepAlive,
     clearState,
   };
 }

@@ -3,8 +3,10 @@ import {
   buildActionDate,
   calculateElapsedSinceStart,
   formatEventId,
+  getDefaultObservation,
   getLocalDateKey,
   isActionBeforeStart,
+  isDefaultObservation,
   normalizeTimeString,
 } from '../domain/records.js';
 import { createRegistro } from '../services/api.js';
@@ -60,6 +62,17 @@ function updateSheetDurationPreview(base) {
   tiempoEl.value = calculateElapsedSinceStart(base.fecha, base.hora, actionDate);
 }
 
+function syncSheetDefaultObservation(tipoFalla, estado, { force = false } = {}) {
+  const obsEl = $('sObs');
+  if (!obsEl) return;
+
+  const current = obsEl.value.trim();
+  if (!force && current !== '' && !isDefaultObservation(current)) {
+    return;
+  }
+  obsEl.value = getDefaultObservation(tipoFalla, estado);
+}
+
 export function closeSheet() {
   $('sheet').classList.remove('show');
 }
@@ -91,7 +104,7 @@ export function openSheet(corr, initialEstado = 'ACTUALIZACION') {
   if ($('sPrevUpdates')) $('sPrevUpdates').textContent = prevUpdates;
   $('sPrevUpdatesWrap')?.classList.toggle('is-hidden', !prevUpdates);
   $('sHistoryBox')?.classList.toggle('is-hidden', !initialObs && !prevUpdates);
-  $('sObs').value = '';
+  syncSheetDefaultObservation(record.tipoFalla, targetEstado, { force: true });
   $('sAcc').value = '';
   $('sheet').classList.add('show');
 }
@@ -224,6 +237,13 @@ export function initSheetModal({ onSaved, onConflict } = {}) {
 
   $('btnCancelarSheet').addEventListener('click', closeSheet);
   $('btnGuardarCambio').addEventListener('click', () => handleSaveSheet(onSaved, onConflict));
+
+  $('sEstado')?.addEventListener('change', () => {
+    const base = getConsolidated().find((x) => x.corr === store.editCorr);
+    if (base) {
+      syncSheetDefaultObservation(base.tipoFalla, $('sEstado').value);
+    }
+  });
 
   ['sFecha', 'sHora'].forEach((id) => {
     $(id)?.addEventListener('change', () => {

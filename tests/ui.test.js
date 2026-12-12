@@ -674,6 +674,7 @@ function createMockDocument() {
   addOption(catEl, '', '-- Seleccionar --', true);
   addOption(catEl, 'Avería de Red');
   addOption(catEl, 'Falla eléctrica en el HUB');
+  addOption(catEl, 'Falla de energía en sectorial (RF)');
 
   const sEstadoEl = elements.get('sEstado');
   addOption(sEstadoEl, 'ACTUALIZACION', 'ACTUALIZACION', true);
@@ -877,11 +878,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=49/);
-    assert.match(html, /css\/layout\.css\?v=49/);
-    assert.match(html, /css\/components\.css\?v=49/);
-    assert.match(html, /js\/main\.js\?v=49/);
-    assert.doesNotMatch(html, /\?v=48/);
+    assert.match(html, /css\/variables\.css\?v=51/);
+    assert.match(html, /css\/layout\.css\?v=51/);
+    assert.match(html, /css\/components\.css\?v=51/);
+    assert.match(html, /js\/main\.js\?v=51/);
+    assert.doesNotMatch(html, /\?v=50/);
     assert.equal(fs.existsSync(path.join(process.cwd(), NOC_NOTIFICATION_SOUND_URL)), true);
     assert.match(html, /data-go="noc"/);
     assert.match(html, /id="pNoc"/);
@@ -1176,6 +1177,101 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
     assert.ok(sentBody.clientUid);
     assert.equal(store.rows.length, 2);
   });
+
+  it('auto-fills and updates default observations in #obs for HUB and sectorial power failures without overwriting custom text', async () => {
+    initRegisterView({
+      onEventRegistered: () => {},
+      onConfigSaved: () => {},
+    });
+
+    const estadoEl = mockDoc.getElementById('estado');
+    const catEl = mockDoc.getElementById('cat');
+    const obsEl = mockDoc.getElementById('obs');
+
+    // HUB power failure: INICIO -> ACTUALIZACION -> FINALIZACION
+    estadoEl.value = 'INICIO';
+    await estadoEl.dispatchEvent('change');
+    assert.equal(obsEl.value, '');
+
+    obsEl.classList.add('field-invalid');
+    obsEl.setAttribute('aria-invalid', 'true');
+    catEl.value = 'Falla eléctrica en el HUB';
+    await catEl.dispatchEvent('change');
+    assert.equal(obsEl.value, 'Se presenta afectación eléctrica en el HUB');
+    assert.equal(obsEl.classList.contains('field-invalid'), false);
+    assert.equal(obsEl.getAttribute('aria-invalid'), null);
+
+    estadoEl.value = 'ACTUALIZACION';
+    await estadoEl.dispatchEvent('change');
+    assert.equal(obsEl.value, 'Continúa la afectación eléctrica en el HUB');
+
+    estadoEl.value = 'FINALIZACION';
+    await estadoEl.dispatchEvent('change');
+    assert.equal(obsEl.value, 'Se restableció la energía eléctrica en el HUB');
+
+    // Switching to non-power fault clears unedited default
+    catEl.value = 'Avería de Red';
+    await catEl.dispatchEvent('change');
+    assert.equal(obsEl.value, '');
+
+    // Sectorial power failure: selecting cat first, then estado
+    catEl.value = 'Falla de energía en sectorial (RF)';
+    await catEl.dispatchEvent('change');
+    estadoEl.value = 'INICIO';
+    await estadoEl.dispatchEvent('change');
+    assert.equal(obsEl.value, 'Se presenta afectación eléctrica en el sectorial');
+
+    estadoEl.value = 'ACTUALIZACION';
+    await estadoEl.dispatchEvent('change');
+    assert.equal(obsEl.value, 'Continúa la afectación eléctrica en el sectorial');
+
+    estadoEl.value = 'FINALIZACION';
+    await estadoEl.dispatchEvent('change');
+    assert.equal(obsEl.value, 'Se restableció la energía eléctrica en el sectorial');
+
+    // Custom text in #obs must never be overwritten
+    obsEl.value = 'Nota personalizada del analista';
+    estadoEl.value = 'ACTUALIZACION';
+    await estadoEl.dispatchEvent('change');
+    catEl.value = 'Falla eléctrica en el HUB';
+    await catEl.dispatchEvent('change');
+    assert.equal(obsEl.value, 'Nota personalizada del analista');
+  });
+
+  it('auto-fills #obs when typing an existing power-failure idEvento in ACTUALIZACION/FINALIZACION with #cat empty', async () => {
+    applySyncedRows([
+      {
+        dbId: 501,
+        id: 'EV-I-0000501',
+        estado: 'INICIO',
+        analista: 'David Moro',
+        fecha: '2026-12-08',
+        hora: '09:00',
+        tipoFalla: 'Falla eléctrica en el HUB',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Se presenta afectación eléctrica en el HUB',
+        timestamp: '2026-12-08T09:00:00-04:00',
+        tipoRegistro: 'INICIO',
+      },
+    ]);
+
+    initRegisterView({
+      onEventRegistered: () => {},
+      onConfigSaved: () => {},
+    });
+
+    const estadoEl = mockDoc.getElementById('estado');
+    const idEl = mockDoc.getElementById('idEvento');
+    const obsEl = mockDoc.getElementById('obs');
+
+    estadoEl.value = 'FINALIZACION';
+    await estadoEl.dispatchEvent('change');
+    assert.equal(obsEl.value, '');
+
+    idEl.value = 'EV-I-0000501';
+    await idEl.dispatchEvent('input');
+    assert.equal(obsEl.value, 'Se restableció la energía eléctrica en el HUB');
+  });
 });
 
 describe('sheetModal MySQL POST and 409 conflict handling', () => {
@@ -1309,6 +1405,67 @@ describe('sheetModal MySQL POST and 409 conflict handling', () => {
     assert.equal(mockDoc.getElementById('sPrevObs').textContent, 'Inicio');
     assert.match(mockDoc.getElementById('sPrevUpdates').textContent, /Equipo en sitio/);
     assert.equal(mockDoc.getElementById('sPrevUpdatesWrap').classList.contains('is-hidden'), false);
+    assert.equal(mockDoc.getElementById('sObs').value, '');
+  });
+
+  it('pre-fills and updates #sObs defaults for HUB and sectorial power failures while preserving custom edits', async () => {
+    applySyncedRows([
+      {
+        dbId: 301,
+        id: 'EV-I-0000301',
+        estado: 'INICIO',
+        analista: 'David Moro',
+        fecha: '2026-12-08',
+        hora: '08:00',
+        tipoFalla: 'Falla eléctrica en el HUB',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Se presenta afectación eléctrica en el HUB',
+        timestamp: '2026-12-08T08:00:00-04:00',
+        tipoRegistro: 'INICIO',
+      },
+      {
+        dbId: 302,
+        id: 'EV-I-0000302',
+        estado: 'INICIO',
+        analista: 'David Moro',
+        fecha: '2026-12-08',
+        hora: '08:30',
+        tipoFalla: 'Falla de energía en sectorial (RF)',
+        olt: 'Nodo Pinamar',
+        observacion: 'Se presenta afectación eléctrica en el sectorial',
+        timestamp: '2026-12-08T08:30:00-04:00',
+        tipoRegistro: 'INICIO',
+      },
+    ]);
+
+    initSheetModal({});
+
+    const sEstadoEl = mockDoc.getElementById('sEstado');
+    const sObsEl = mockDoc.getElementById('sObs');
+
+    openSheet('0000301', 'ACTUALIZACION');
+    assert.equal(sObsEl.value, 'Continúa la afectación eléctrica en el HUB');
+
+    sEstadoEl.value = 'FINALIZACION';
+    await sEstadoEl.dispatchEvent('change');
+    assert.equal(sObsEl.value, 'Se restableció la energía eléctrica en el HUB');
+
+    openSheet('0000302', 'FINALIZACION');
+    assert.equal(sObsEl.value, 'Se restableció la energía eléctrica en el sectorial');
+
+    sEstadoEl.value = 'ACTUALIZACION';
+    await sEstadoEl.dispatchEvent('change');
+    assert.equal(sObsEl.value, 'Continúa la afectación eléctrica en el sectorial');
+
+    // Custom edit in #sObs is preserved when #sEstado changes
+    sObsEl.value = 'Planta encendida por técnico';
+    sEstadoEl.value = 'FINALIZACION';
+    await sEstadoEl.dispatchEvent('change');
+    assert.equal(sObsEl.value, 'Planta encendida por técnico');
+
+    // Reopening forces the appropriate default for the target action
+    openSheet('0000302', 'ACTUALIZACION');
+    assert.equal(sObsEl.value, 'Continúa la afectación eléctrica en el sectorial');
   });
 });
 
@@ -2162,7 +2319,7 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
       detalleTipoOrden: 'LOS ROJO',
       fechaOrden: '10/12/2026',
       fechaCompromiso: '10/12/2026',
-      observacion: 'Escalado a Soporte NOC por atenuación crítica',
+      observacion: 'SOPORTE L1 Y L2 (NOC): atenuación crítica',
       franquicia: 'WAVE CPNO',
       ciudad: 'CARUPANO',
       sector: 'CENTRO',
@@ -2218,16 +2375,67 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
       slaLabel: 'Con tiempo',
       hasRejections: false,
     },
+    {
+      idOrden: 'ORD-EXCLUDED-OPS-NOC',
+      nroOrden: 'WM99998',
+      nroContrato: 'WM099998',
+      cliente: 'Orden Asignada a Operaciones',
+      statusOrden: 'CREADA',
+      tipoOrden: 'ORDEN DE SERVICIOS',
+      detalleTipoOrden: 'SOPORTE L2',
+      fechaOrden: '11/12/2026',
+      fechaCompromiso: '12/12/2026',
+      observacion: 'SOPORTE L1 Y L2 (NOC): reasignada a operaciones',
+      franquicia: 'WAVE MGTA',
+      ciudad: 'PORLAMAR',
+      sector: 'CONEJEROS',
+      grupoTrabajo: 'OPERACIONES',
+      razon: '',
+      tiempoAtencion: '24 horas',
+      tiempoTranscurrido: '2 horas',
+      sla: 'ok',
+      slaLabel: 'Con tiempo',
+      hasRejections: false,
+    },
+    {
+      idOrden: 'ORD-EXCLUDED-SOPORTE-NOC',
+      nroOrden: 'WM99997',
+      nroContrato: 'WM099997',
+      cliente: 'Orden Soporte NOC Excluida',
+      statusOrden: 'CREADA',
+      tipoOrden: 'ORDEN MIGRACION WAVE',
+      detalleTipoOrden: 'MIGRACION CDC',
+      fechaOrden: '11/12/2026',
+      fechaCompromiso: '12/12/2026',
+      observacion: 'Escalado a Soporte NOC por migración CDC',
+      franquicia: 'WAVE MGTA',
+      ciudad: 'PORLAMAR',
+      sector: 'CONEJEROS',
+      grupoTrabajo: '',
+      razon: '',
+      tiempoAtencion: '24 horas',
+      tiempoTranscurrido: '2 horas',
+      sla: 'ok',
+      slaLabel: 'Con tiempo',
+      hasRejections: false,
+    },
   ];
 
   it('filters NOC scope by group/observation, sorts newest first, swaps Grupo/Ubicación columns, removes /24 horas, and preserves select filters', async () => {
     // Pass oldest-first to verify newest-first sorting in UI
-    const unsortedOrders = [MOCK_NOC_ORDERS[1], MOCK_NOC_ORDERS[0], MOCK_NOC_ORDERS[2], MOCK_NOC_ORDERS[3]];
+    const unsortedOrders = [
+      MOCK_NOC_ORDERS[1],
+      MOCK_NOC_ORDERS[0],
+      MOCK_NOC_ORDERS[2],
+      MOCK_NOC_ORDERS[3],
+      MOCK_NOC_ORDERS[4],
+      MOCK_NOC_ORDERS[5],
+    ];
     initNocView({
       fetchOrdersImpl: async () => ({
         data: unsortedOrders,
-        totalCount: 4,
-        returnedCount: 4,
+        totalCount: unsortedOrders.length,
+        returnedCount: unsortedOrders.length,
         truncated: false,
         fetchedAt: '2026-12-11T18:00:00.000Z',
         fromCache: false,
@@ -2237,12 +2445,14 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
     const ok = await loadNocOrders();
     assert.equal(ok, true);
 
-    // Non-NOC order WM99999 (OPERACIONES without NOC keywords) must be excluded
+    // Excluded orders (OPERACIONES or Soporte NOC) must not be rendered
     const listHtml = mockDoc.getElementById('nocList').innerHTML;
     assert.match(listHtml, /WM18778/);
     assert.match(listHtml, /WM18790/);
     assert.match(listHtml, /WM18801/);
     assert.doesNotMatch(listHtml, /WM99999/);
+    assert.doesNotMatch(listHtml, /WM99998/);
+    assert.doesNotMatch(listHtml, /WM99997/);
 
     // Verify newest -> oldest order: WM18801 (11/12, 1h) -> WM18778 (11/12, 4h) -> WM18790 (10/12, 28h)
     const idx18801 = listHtml.indexOf('WM18801');
@@ -2536,7 +2746,7 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
     assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), true);
     assert.match(mockDoc.getElementById('nocNotifList').innerHTML, /Sin órdenes nuevas/);
 
-    // Adding only a non-NOC order must NOT trigger sound or unread notification
+    // Adding only excluded orders (OPERACIONES or Soporte NOC) must NOT trigger sound or unread notification
     const prevSoundCalls = soundCalls;
     batch = [
       {
@@ -2544,7 +2754,14 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
         idOrden: 'ORD-NON-NOC-ONLY',
         nroOrden: 'WM19099',
         grupoTrabajo: 'OPERACIONES',
-        observacion: 'Sin relación NOC',
+        observacion: 'SOPORTE L1 Y L2 (NOC): asignada a operaciones',
+      },
+      {
+        ...batch[1],
+        idOrden: 'ORD-SOPORTE-NOC-ONLY',
+        nroOrden: 'WM19100',
+        grupoTrabajo: '',
+        observacion: 'Escalado a Soporte NOC',
       },
       ...batch,
     ];

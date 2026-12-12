@@ -1,3 +1,5 @@
+import { normalizeSearchText } from './olt.js';
+
 function parsePositiveInt(value) {
   if (
     value === null ||
@@ -783,4 +785,57 @@ export function reconcileSyncedRows(
     rows: Array.from(map.values()),
     remainingPendingKeys,
   };
+}
+
+const DEFAULT_OBSERVATIONS_BY_FAULT = {
+  hubPower: {
+    INICIO: 'Se presenta afectación eléctrica en el HUB',
+    ACTUALIZACION: 'Continúa la afectación eléctrica en el HUB',
+    FINALIZACION: 'Se restableció la energía eléctrica en el HUB',
+  },
+  sectorialPower: {
+    INICIO: 'Se presenta afectación eléctrica en el sectorial',
+    ACTUALIZACION: 'Continúa la afectación eléctrica en el sectorial',
+    FINALIZACION: 'Se restableció la energía eléctrica en el sectorial',
+  },
+};
+
+const ALL_DEFAULT_OBSERVATIONS = new Set(
+  Object.values(DEFAULT_OBSERVATIONS_BY_FAULT).flatMap((byEstado) =>
+    Object.values(byEstado)
+  )
+);
+
+function resolveDefaultObservationCategory(tipoFalla) {
+  const normalized = normalizeSearchText(tipoFalla);
+  if (
+    !normalized.includes('falla') ||
+    (!normalized.includes('electrica') && !normalized.includes('energia'))
+  ) {
+    return '';
+  }
+  if (normalized.includes('hub')) {
+    return 'hubPower';
+  }
+  if (normalized.includes('sectorial')) {
+    return 'sectorialPower';
+  }
+  return '';
+}
+
+/**
+ * Returns the default observation message for HUB/sectorial power-failure events by estado.
+ */
+export function getDefaultObservation(tipoFalla, estado) {
+  const category = resolveDefaultObservationCategory(tipoFalla);
+  if (!category) return '';
+  const normalizedEstado = String(estado ?? '').trim().toUpperCase();
+  return DEFAULT_OBSERVATIONS_BY_FAULT[category]?.[normalizedEstado] || '';
+}
+
+/**
+ * Returns true when text matches one of the auto-populated default observation messages.
+ */
+export function isDefaultObservation(text) {
+  return ALL_DEFAULT_OBSERVATIONS.has(String(text ?? '').trim());
 }

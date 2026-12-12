@@ -3,8 +3,10 @@ import {
   buildActionDate,
   calculateDuration,
   formatEventId,
+  getDefaultObservation,
   getLocalDateKey,
   isActionBeforeStart,
+  isDefaultObservation,
   normalizeTimeString,
   validateExistingEventReference,
   validateRequiredEventFields,
@@ -144,6 +146,44 @@ export function handleEstadoChange() {
     updateDurationField();
   }
   clearFieldInvalidState(idInput);
+  syncDefaultObservation();
+}
+
+function resolveEffectiveTipoFallaForDefaults() {
+  const selected = $('cat')?.value || '';
+  if (selected) return selected;
+
+  const estado = $('estado')?.value || '';
+  const rawId = $('idEvento')?.value?.trim() || '';
+  if (!estado || estado === 'INICIO' || !rawId) {
+    return '';
+  }
+
+  const refCheck = validateExistingEventReference({
+    estado,
+    rawId,
+    consolidated: getConsolidated(),
+  });
+  return refCheck.mode === 'existing' ? (refCheck.base?.tipoFalla || '') : '';
+}
+
+function syncDefaultObservation() {
+  const obsEl = $('obs');
+  if (!obsEl) return;
+
+  const current = obsEl.value.trim();
+  if (current !== '' && !isDefaultObservation(current)) {
+    return;
+  }
+
+  const nextDefault = getDefaultObservation(
+    resolveEffectiveTipoFallaForDefaults(),
+    $('estado')?.value || ''
+  );
+  obsEl.value = nextDefault;
+  if (nextDefault) {
+    clearFieldInvalidState(obsEl);
+  }
 }
 
 const REQUIRED_FIELD_TARGETS = {
@@ -370,6 +410,7 @@ export function initRegisterView({ onEventRegistered, onConfigSaved }) {
   }
 
   $('estado').addEventListener('change', handleEstadoChange);
+  $('cat')?.addEventListener('change', syncDefaultObservation);
   $('fechaAcc')?.addEventListener('change', updateDurationField);
   $('horaAcc').addEventListener('change', updateDurationField);
   $('fecha').addEventListener('change', updateDurationField);
@@ -388,6 +429,7 @@ export function initRegisterView({ onEventRegistered, onConfigSaved }) {
 
   $('idEvento')?.addEventListener('input', () => {
     clearFieldInvalidState($('idEvento'));
+    syncDefaultObservation();
   });
 
   $('msOpts')?.addEventListener('change', () => {

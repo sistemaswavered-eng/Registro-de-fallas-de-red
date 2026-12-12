@@ -329,4 +329,49 @@ describe('worker/router and worker/index integration', () => {
     assert.equal(contractErrorRes.status, 502);
     assert.equal((await contractErrorRes.json()).code, 'SAE_CONTRACT_ERROR');
   });
+
+  it('handles worker.scheduled cron trigger via SAE_CLIENT.keepAlive and swallows errors safely', async () => {
+    let keepAliveCalls = 0;
+    const waited = [];
+    const ctx = {
+      waitUntil(promise) {
+        waited.push(promise);
+      },
+    };
+
+    await worker.scheduled(
+      { cron: '*/5 * * * *' },
+      {
+        SAE_CLIENT: {
+          async keepAlive() {
+            keepAliveCalls += 1;
+            return { ok: true, serverTime: '12:00:00' };
+          },
+        },
+      },
+      ctx
+    );
+    assert.equal(waited.length, 1);
+    await Promise.all(waited);
+    assert.equal(keepAliveCalls, 1);
+
+    // Error during keepAlive must not cause unhandled rejection
+    const waitedErr = [];
+    await worker.scheduled(
+      { cron: '*/5 * * * *' },
+      {
+        SAE_CLIENT: {
+          async keepAlive() {
+            throw new HttpError(502, 'Upstream down', 'SAE_UPSTREAM_ERROR');
+          },
+        },
+      },
+      {
+        waitUntil(p) {
+          waitedErr.push(p);
+        },
+      }
+    );
+    await Promise.all(waitedErr);
+  });
 });

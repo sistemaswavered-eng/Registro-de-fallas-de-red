@@ -6,8 +6,12 @@ export const NOC_ALLOWED_GROUPS = [
   'Soporte nivel 2',
 ];
 
-export const NOC_OBSERVATION_KEYWORDS = [
+export const NOC_EXCLUDED_GROUPS = [
+  'Operaciones',
   'Soporte NOC',
+];
+
+export const NOC_OBSERVATION_KEYWORDS = [
   'SOPORTE L1 Y L2 (NOC)',
 ];
 
@@ -15,23 +19,45 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-const ALLOWED_GROUP_PATTERNS = NOC_ALLOWED_GROUPS.map((group) => {
+function buildGroupPattern(group) {
   const normalized = escapeRegex(normalizeSearchText(group));
   return new RegExp(`(?:^|[\\s\\-–—./(])${normalized}(?:$|[\\s\\-–—./)])`);
-});
+}
 
+const ALLOWED_GROUP_PATTERNS = NOC_ALLOWED_GROUPS.map(buildGroupPattern);
+const EXCLUDED_GROUP_PATTERNS = NOC_EXCLUDED_GROUPS.map(buildGroupPattern);
+const EXCLUDED_TEXT_KEYWORDS = [normalizeSearchText('Soporte NOC')];
 const NORMALIZED_OBS_KEYWORDS = NOC_OBSERVATION_KEYWORDS.map((kw) => normalizeSearchText(kw));
 
 /**
- * Returns true when an order belongs to an allowed NOC work group or mentions NOC keywords in its observation.
+ * Returns true when an order belongs to an allowed NOC work group or mentions allowed NOC keywords,
+ * while excluding orders assigned to Operaciones or tagged as Soporte NOC.
  */
 export function isNocRelevantOrder(order) {
   if (!order || typeof order !== 'object') return false;
+
   const normalizedGroup = normalizeSearchText(order.grupoTrabajo);
+  if (normalizedGroup && EXCLUDED_GROUP_PATTERNS.some((re) => re.test(normalizedGroup))) {
+    return false;
+  }
+
+  const normalizedObs = normalizeSearchText(order.observacion);
+  const normalizedTipo = normalizeSearchText(order.tipoOrden);
+  const normalizedDetalle = normalizeSearchText(order.detalleTipoOrden);
+  if (
+    EXCLUDED_TEXT_KEYWORDS.some(
+      (kw) =>
+        normalizedObs.includes(kw) ||
+        normalizedTipo.includes(kw) ||
+        normalizedDetalle.includes(kw)
+    )
+  ) {
+    return false;
+  }
+
   if (normalizedGroup && ALLOWED_GROUP_PATTERNS.some((re) => re.test(normalizedGroup))) {
     return true;
   }
-  const normalizedObs = normalizeSearchText(order.observacion);
   if (!normalizedObs) return false;
   return NORMALIZED_OBS_KEYWORDS.some((kw) => normalizedObs.includes(kw));
 }

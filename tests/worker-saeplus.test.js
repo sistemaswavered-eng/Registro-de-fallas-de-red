@@ -597,4 +597,68 @@ describe('worker/saePlusClient protocol, caching, and error guards', () => {
     );
     assert.deepEqual(calls3, ['/', '/Seguridad/cargador.php']);
   });
+
+  it('keepAlive authenticates when cold, extends session activity past initial TTL, and re-logins once if expired', async () => {
+    let clock = 1_700_000_000_000;
+    let expireNextPing = false;
+    let pingCount = 0;
+
+    const mock = createSaeMock({
+      onDatatable: null,
+    });
+    const baseFetch = mock.fetchImpl;
+    const wrappedFetch = async (url, opts) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/controlador.php') {
+        const bodyStr = typeof opts.body === 'string' ? opts.body : String(opts.body || '');
+        const form = new URLSearchParams(bodyStr);
+        const params = JSON.parse(form.get('parametros') || '[]');
+        if (params[0]?.clase === 'Seguridad' && params[0]?.accion === 'session_activa') {
+          pingCount += 1;
+          if (expireNextPing) {
+            expireNextPing = false;
+            mock.invalidateSession();
+            return jsonResponse({ success: true, retorno: false });
+          }
+          return jsonResponse({ success: true, retorno: '12:34:56' });
+        }
+      }
+      return baseFetch(url, opts);
+    };
+
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: wrappedFetch,
+      now: () => clock,
+      sessionTtlMs: 3600_000,
+    });
+
+    // 1. Cold keepAlive logs in once and pings session_activa
+    const ping1 = await client.keepAlive();
+    assert.deepEqual(ping1, { ok: true, serverTime: '12:34:56' });
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, 1);
+    assert.equal(pingCount, 1);
+
+    // 2. +50 min: keepAlive reuses session and extends lastActivityAt
+    clock += 50 * 60_000;
+    const ping2 = await client.keepAlive();
+    assert.deepEqual(ping2, { ok: true, serverTime: '12:34:56' });
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, 1);
+    assert.equal(pingCount, 2);
+
+    // 3. +30 min later (80 min after login, 30 min after last keepAlive): fetch reuses same session
+    clock += 30 * 60_000;
+    const ordersRes = await client.fetchAsignarImprimirOrdenes();
+    assert.equal(ordersRes.orders.length, 1);
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, 1);
+
+    // 4. If session_activa returns retorno:false, keepAlive re-logins once and succeeds
+    expireNextPing = true;
+    const ping3 = await client.keepAlive();
+    assert.deepEqual(ping3, { ok: true, serverTime: '12:34:56' });
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, 2);
+  });
 });

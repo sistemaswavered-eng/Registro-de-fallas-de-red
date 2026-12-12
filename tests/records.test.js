@@ -29,6 +29,8 @@ import {
   reconcileSyncedRows,
   buildActionDate,
   isActionBeforeStart,
+  getDefaultObservation,
+  isDefaultObservation,
 } from '../js/domain/records.js';
 
 describe('records domain logic', () => {
@@ -942,5 +944,60 @@ describe('records domain logic', () => {
       ['EV-I-0000001']
     );
     assert.equal(prepareTicketEvents(events, { month: '' }).length, 2);
+  });
+
+  it('returns default observation messages for HUB and sectorial power failures across estados', () => {
+    assert.equal(
+      getDefaultObservation('Falla eléctrica en el HUB', 'INICIO'),
+      'Se presenta afectación eléctrica en el HUB'
+    );
+    assert.equal(
+      getDefaultObservation('Falla eléctrica en el HUB', 'ACTUALIZACION'),
+      'Continúa la afectación eléctrica en el HUB'
+    );
+    assert.equal(
+      getDefaultObservation('Falla eléctrica en el HUB', 'FINALIZACION'),
+      'Se restableció la energía eléctrica en el HUB'
+    );
+
+    assert.equal(
+      getDefaultObservation('Falla de energía en sectorial (RF)', 'INICIO'),
+      'Se presenta afectación eléctrica en el sectorial'
+    );
+    assert.equal(
+      getDefaultObservation('Falla de energía en sectorial (RF)', 'ACTUALIZACION'),
+      'Continúa la afectación eléctrica en el sectorial'
+    );
+    assert.equal(
+      getDefaultObservation('Falla de energía en sectorial (RF)', 'FINALIZACION'),
+      'Se restableció la energía eléctrica en el sectorial'
+    );
+
+    // Accentless and minor wording variants
+    assert.equal(
+      getDefaultObservation('Falla electrica en el HUB', 'inicio'),
+      'Se presenta afectación eléctrica en el HUB'
+    );
+    assert.equal(
+      getDefaultObservation('Falla de energia en el sectorial', 'finalizacion'),
+      'Se restableció la energía eléctrica en el sectorial'
+    );
+
+    // Non-matching fault types and invalid/empty states
+    assert.equal(getDefaultObservation('Avería de Red', 'INICIO'), '');
+    assert.equal(getDefaultObservation('Afectación OLT', 'ACTUALIZACION'), '');
+    assert.equal(getDefaultObservation('Falla eléctrica en el HUB', ''), '');
+    assert.equal(getDefaultObservation('Falla eléctrica en el HUB', 'OTRO'), '');
+    assert.equal(getDefaultObservation('', 'INICIO'), '');
+  });
+
+  it('identifies default observations cleanly without matching customized text', () => {
+    assert.equal(isDefaultObservation('Se presenta afectación eléctrica en el HUB'), true);
+    assert.equal(isDefaultObservation('  Continúa la afectación eléctrica en el sectorial  '), true);
+    assert.equal(isDefaultObservation('Se restableció la energía eléctrica en el HUB'), true);
+    assert.equal(isDefaultObservation('Se restableció la energía eléctrica en el sectorial'), true);
+    assert.equal(isDefaultObservation(''), false);
+    assert.equal(isDefaultObservation('Se presenta afectación eléctrica en el HUB - banco 2'), false);
+    assert.equal(isDefaultObservation('Corte de fibra'), false);
   });
 });

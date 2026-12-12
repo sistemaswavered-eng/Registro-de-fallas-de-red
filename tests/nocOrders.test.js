@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   NOC_ALLOWED_GROUPS,
+  NOC_EXCLUDED_GROUPS,
   NOC_OBSERVATION_KEYWORDS,
   computeNocOrderStats,
   extractNocFilterOptions,
@@ -139,40 +140,49 @@ describe('nocOrders domain helpers', () => {
     assert.equal(text.includes('<'), false);
   });
 
-  it('exposes allowed NOC groups and observation keywords and filters scoped orders strictly', () => {
+  it('exposes allowed/excluded NOC groups and observation keywords and filters scoped orders strictly', () => {
     assert.deepEqual(NOC_ALLOWED_GROUPS, [
       'Revisiones NOC',
       'Soporte nivel 1',
       'Soporte nivel 2',
     ]);
-    assert.deepEqual(NOC_OBSERVATION_KEYWORDS, [
+    assert.deepEqual(NOC_EXCLUDED_GROUPS, [
+      'Operaciones',
       'Soporte NOC',
+    ]);
+    assert.deepEqual(NOC_OBSERVATION_KEYWORDS, [
       'SOPORTE L1 Y L2 (NOC)',
     ]);
 
-    const cases = [
+    const allowedCases = [
       { idOrden: 'G1', grupoTrabajo: 'Revisiones NOC', observacion: '' },
       { idOrden: 'G2', grupoTrabajo: '  AG. - soporte nivel 1 ', observacion: '' },
       { idOrden: 'G3', grupoTrabajo: 'SOPORTE NIVEL 2', observacion: '' },
-      { idOrden: 'O1', grupoTrabajo: '', observacion: 'Caso escalado a Soporte NOC por atenuación' },
-      { idOrden: 'O2', grupoTrabajo: 'OPERACIONES', observacion: 'SOPORTE L1 Y L2 (NOC): INTERNET LENTO' },
-      { idOrden: 'O3', grupoTrabajo: 'OPERACIONES', observacion: 'sOpOrTe   l1 y l2 (noc) revisar' },
-      { idOrden: 'X1', grupoTrabajo: 'Soporte nivel 10', observacion: 'Sin palabras clave' },
-      { idOrden: 'X2', grupoTrabajo: 'OPERACIONES', observacion: 'Visita técnica domiciliaria' },
-      { idOrden: 'X3', grupoTrabajo: '', observacion: '' },
+      { idOrden: 'O1', grupoTrabajo: '', observacion: 'SOPORTE L1 Y L2 (NOC): INTERNET LENTO' },
+      { idOrden: 'O2', grupoTrabajo: '', observacion: 'sOpOrTe   l1 y l2 (noc) revisar' },
+      { idOrden: 'O3', grupoTrabajo: 'CUADRILLA 1', observacion: 'SOPORTE L1 Y L2 (NOC): apoyo remoto' },
     ];
 
-    assert.equal(isNocRelevantOrder(cases[0]), true);
-    assert.equal(isNocRelevantOrder(cases[1]), true);
-    assert.equal(isNocRelevantOrder(cases[2]), true);
-    assert.equal(isNocRelevantOrder(cases[3]), true);
-    assert.equal(isNocRelevantOrder(cases[4]), true);
-    assert.equal(isNocRelevantOrder(cases[5]), true);
-    assert.equal(isNocRelevantOrder(cases[6]), false);
-    assert.equal(isNocRelevantOrder(cases[7]), false);
-    assert.equal(isNocRelevantOrder(cases[8]), false);
+    const excludedCases = [
+      { idOrden: 'E1', grupoTrabajo: 'OPERACIONES', observacion: 'SOPORTE L1 Y L2 (NOC): INTERNET LENTO' },
+      { idOrden: 'E2', grupoTrabajo: 'AG. - OPERACIONES', observacion: 'SOPORTE L1 Y L2 (NOC)' },
+      { idOrden: 'E3', grupoTrabajo: '', observacion: 'Caso escalado a Soporte NOC por atenuación' },
+      { idOrden: 'E4', grupoTrabajo: 'Soporte NOC', observacion: 'SOPORTE L1 Y L2 (NOC)' },
+      { idOrden: 'E5', grupoTrabajo: 'Revisiones NOC', observacion: 'Derivado a Soporte NOC' },
+      { idOrden: 'E6', grupoTrabajo: 'Soporte nivel 1', observacion: '', detalleTipoOrden: 'SOPORTE NOC' },
+      { idOrden: 'E7', grupoTrabajo: 'Soporte nivel 10', observacion: 'Sin palabras clave' },
+      { idOrden: 'E8', grupoTrabajo: 'OPERACIONES', observacion: 'Visita técnica domiciliaria' },
+      { idOrden: 'E9', grupoTrabajo: '', observacion: '' },
+    ];
 
-    const scoped = filterNocScopedOrders(cases);
+    for (const c of allowedCases) {
+      assert.equal(isNocRelevantOrder(c), true, `Expected allowed: ${c.idOrden}`);
+    }
+    for (const c of excludedCases) {
+      assert.equal(isNocRelevantOrder(c), false, `Expected excluded: ${c.idOrden}`);
+    }
+
+    const scoped = filterNocScopedOrders([...allowedCases, ...excludedCases]);
     assert.deepEqual(
       scoped.map((o) => o.idOrden),
       ['G1', 'G2', 'G3', 'O1', 'O2', 'O3']

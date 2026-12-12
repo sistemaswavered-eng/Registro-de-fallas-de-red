@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from 'cf/config';
+import { bindings, defineConfig, triggers } from 'cf/config';
 import * as entrypoint from './worker/index.js' with { type: 'cf-worker' };
 
 const LOCAL_DEV_D1_ID = '11111111-1111-4111-8111-111111111111';
@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => {
       compatibilityDate: '2026-12-11',
       compatibilityFlags: ['nodejs_compat'],
       entrypoint,
+      triggers: [triggers.scheduled({ schedule: '*/5 * * * *' })],
       assets: {
         runWorkerFirst: ['/api/*'],
       },
